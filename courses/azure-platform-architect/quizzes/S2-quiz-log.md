@@ -91,3 +91,22 @@ Score: **7/7**. Placeholder-only format instructions.
 ### Weak spots
 
 - None this round.
+
+## 2.6 Monitoring, Policy, and Cost Integrations (2026-11-28)
+
+Score: **6/7**. Placeholder-only format instructions.
+
+| # | Topic | Answer | Correct | Result |
+|---|---|---|---|---|
+| 1 | UC grant events missing from Log Analytics → account-level, use `system.access.audit` | B | B | ✓ |
+| 2 | Deny non-injected workspaces and public IPs → *in a virtual network* + *Clusters disable public IP* (TWO) | CD | CD | ✓ |
+| 3 | CMK via Azure Policy → no built-in, custom policy | A | A | ✓ |
+| 4 | Order: LA + Sentinel → diagnostic setting → verify rows → analytics rule | BCDA | BCDA | ✓ |
+| 5 | Invoiced cost by team → Cost Management; DBUs at list price → billing tables | D | D | ✓ |
+| 6 | Sentinel: no Databricks connector; federation needs a publicly reachable workspace (TWO) | AD | AB | ✗ |
+| 7 | Policy remediation blocked in managed RG → tag the workspace + Databricks compute tags | C | C | ✓ |
+
+### Weak spots
+
+- **Sentinel data lake federation limits (Q6).** Picked "federation can write back to UC tables" (D) instead of "needs a publicly reachable workspace, no private endpoints" (B). Federation to UC is **read-only**. The other limits: **publicly reachable workspace (no private endpoints)**, **classic (hybrid) workspaces only**, **max 100 connector instances per tenant**, and an **Entra SP with Data Reader + External Use Schema**, external data access on the metastore, secret in Key Vault. Re-test in the next quiz.
+- **Managed RG deny assignment: confirmed** (Q7, a third correct answer after the earlier misses).
