@@ -419,4 +419,143 @@ sequenceDiagram
 
 ---
 
-<!-- Next: 2.4 Storage and Key Vault Integration -->
+## 2.4 Storage and Key Vault Integration
+
+Lecture, 12 min. Theme: *wiring ADLS and Key Vault without secrets.*
+
+Objectives: wire ADLS end to end with access connectors, including file events; administer Key Vault-backed secret scopes and know their constraints.
+
+Overlap with S1: the access connector basics, the 4-step storage credential setup, and file events modes are in [S1 1.5 Unity Catalog Setup on Azure](S1-workspace-administration.md#15-unity-catalog-setup-on-azure). Below is what 2.4 adds.
+
+**Key idea:** UC storage and service credentials use an **access connector's managed identity**. **Key Vault-backed secret scopes use the AzureDatabricks enterprise app**, which is a **service principal, not a managed identity**.
+
+### A. Access connector patterns ⚠️
+
+| System-assigned identity | User-assigned identity | Design guidance |
+|---|---|---|
+| **Born and deleted with the connector.** The **default** when you create one. | **You create it and attach it** to one or more connectors (a connector can carry several, or both kinds) | **Separate connectors (and identities) per environment and per sensitivity tier** to keep the blast radius small |
+| Simplest: **one connector per environment or per storage domain** | **Survives connector recreation**, **can be shared**, and **can be granted roles before the connector exists** | The **storage firewall feature for the workspace storage account** needs a connector **created outside the managed resource group** |
+| Role assignments target the **connector's identity (its principal ID)** | Storage and service credentials reference the **identity's resource ID as well as the connector's** | **Limit: 1,000 storage and service credentials per metastore, combined** |
+
+**Roles on the connector's identity:**
+
+| Role | Scope | Purpose |
+|---|---|---|
+| **Storage Blob Data Contributor** | Storage account (**or Delegator on the account plus Contributor on a container**) | Read and write data |
+| **Storage Queue Data Contributor** | Storage account | Subscribe to file event notifications |
+| **Storage Account Contributor** | Storage account | Let Databricks create the queue and routing automatically |
+| **EventGrid Data Contributor** | **Resource group** of the storage account | Let Databricks create the Event Grid subscription |
+
+**File events are on by default.** Since **February 12, 2026**, **new external locations enable file events automatically**.
+- **Automatic** mode needs the **three extra roles** (Queue, Storage Account, EventGrid).
+- **Provided** mode uses a queue and Event Grid subscription **you create**.
+- **Storage Queues exist only on Standard accounts**, so **Premium storage accounts need Provided mode** (same as S1 1.5).
+- **File contents never pass through this path, only metadata.**
+
+> Exam angles:
+> - "Connector gets deleted and recreated often (IaC), roles keep getting lost" → **user-assigned identity**: it survives recreation and can be pre-granted.
+> - "Grant data access to one container only" → **Storage Blob Data Delegator on the account + Contributor on the container** (instead of Blob Data Contributor on the account).
+> - "Auto Loader file events on a Premium storage account" → **Provided mode** (no queues on Premium).
+> - "How many credentials per metastore?" → **1,000 storage + service credentials combined**.
+
+### B. Through the storage firewall ⚠️
+
+**Reaching a locked-down storage account** (ADLS Gen2 with public network access from selected networks):
+
+| Caller | How it gets through the firewall |
+|---|---|
+| **Unity Catalog via access connector** (managed identity) | **Trusted service** exception or a **resource instance rule** |
+| **Classic compute in your VNet** | **Service endpoint** or **private endpoint** |
+| **Serverless compute** | **NSP + `AzureDatabricksServerless` service tag**, or an **NCC private endpoint** |
+
+**Details:**
+- **Trusted services:** with *Allow Azure services on the trusted services list* enabled, **any access connector in the tenant** can reach the account. **Tighter:** add a **resource instance rule** for `Microsoft.Databricks/accessConnectors` naming **your** connector, then clear the trusted-services exception.
+- **Public network access disabled:** still works for Unity Catalog, but the **trusted-services bypass must be enabled** (`az storage account update --bypass AzureServices`).
+- **Classic compute** in an injected VNet reaches the account through a **storage service endpoint** or a **private endpoint**. **Service endpoint policies for storage went GA on February 23, 2026** (default for workspaces created on or after **July 14, 2025**; older workspaces ask the account team).
+- **Serverless compute** uses the Section 3 model. **Allowlisting serverless subnet IDs no longer works (you get 403).** Instead: onboard the storage account to a **network security perimeter (NSP) in Transition mode**, allow the regional **`AzureDatabricksServerless`** service tag, and keep the account on **Enabled from selected networks** (not *Secured by Perimeter*). Or use an **NCC private endpoint** rule.
+
+> Exam angles:
+> - "Lock the firewall down to just our connector, not every connector in the tenant" → **resource instance rule** for your connector, then **remove the trusted-services exception**.
+> - "Public network access disabled, UC still needs access" → keep the **`AzureServices` bypass** on.
+> - "Serverless gets 403 after allowlisting its subnets" → subnet allowlisting is gone. Use **NSP (Transition mode) + `AzureDatabricksServerless` tag**, or an **NCC private endpoint**.
+
+### C. Key Vault-backed secret scopes ⚠️
+
+| How they work | Constraints | Vault networking |
+|---|---|---|
+| **A scope maps to exactly one vault.** Create it at `https://{workspace-url}#secrets/createScope` (**case-sensitive**) or with the CLI, giving the vault's **DNS name and resource ID** (`scope_backend_type AZURE_KEYVAULT`). | The vault must use the **Vault access policy** permission model. **Azure RBAC vaults aren't supported.** | Allow public access from **selected networks** and tick ***Allow trusted Microsoft services to bypass this firewall***, or allow all networks |
+| Creating the scope grants the **AzureDatabricks application Get and List** on the vault **through an access policy** | **Anyone with access to the scope can read every secret in the vault.** Isolate with **separate vaults**. | **Limits: 1,000 scopes per workspace, 1,000 secrets per scope, 128 KB per value**, scope and key names up to **128 characters** |
+| **Read-only:** secrets are written **in Key Vault**, never through Databricks | Creating the scope needs **Key Vault Contributor, Contributor, or Owner on the vault**, even if Databricks already has access. The API checks the **caller's own** vault access (**UNAUTHENTICATED** otherwise), so **create it signed in as a user who holds the role**. The **Creator** manage principal needs **Premium**. | **Alternatives:** Databricks-backed scopes, **Unity Catalog secrets** (`catalog.schema.secret`, **100 per schema**), and UC external secrets backed by Key Vault (**Beta**) |
+
+**Redaction.** Secret values read with `dbutils.secrets.get` are shown as **`[REDACTED]`** in notebook output. **Only literal values are redacted, not transformations of them.** **Every read is an audit event** in the **`secrets`** service. (The 2.7 demo shows both.)
+
+> Exam angles:
+> - "Create a Key Vault-backed scope fails, vault uses Azure RBAC" → **not supported**. Use an **access-policy** vault.
+> - "Scope creation returns UNAUTHENTICATED with a service principal / an admin with no vault role" → the caller needs **Key Vault Contributor, Contributor, or Owner on the vault**. Create it as that user.
+> - "Team A and team B must not see each other's secrets" → **separate vaults (and scopes)**. Scope ACLs can't split one vault.
+> - "Write a secret to a Key Vault-backed scope with the CLI" → can't. **Write in Key Vault.**
+> - "Is a base64-encoded secret redacted in output?" → **no**, only the literal value is.
+
+### D. Passthrough is gone, service credentials are here ⚠️
+
+| Credential passthrough | Unity Catalog service credentials |
+|---|---|
+| **Deprecated from Databricks Runtime 15.0** and **archived** in the docs. **No end-of-support date** published. Replacement: **Unity Catalog storage credentials for data, and grants for people**. | **GA since February 7, 2025**, on **Databricks Runtime 16.2 and above**. Wraps an **access connector** (system- or user-assigned identity) for **non-storage Azure services** such as Key Vault. Governed **per principal** with the **ACCESS** privilege. |
+| | In a notebook (Python, and the GA note also lists Scala): `dbutils.credentials.getServiceCredentialsProvider('name')`, then hand the provider to the **Azure SDK client**. |
+| | **SQL warehouses can't use one directly.** A **Unity Catalog Python UDF** can carry one onto pro and serverless warehouses. |
+
+**Which one to use:**
+
+| Need | Use |
+|---|---|
+| Read or write ADLS Gen2 data | **Storage credential** plus an external location or volume |
+| Call a non-storage Azure API from a notebook (Key Vault is the documented example) | **Service credential** |
+| Fetch an API key or password | **Secret scope** (Key Vault-backed) or a **Unity Catalog secret** |
+| Replace legacy credential passthrough | Passthrough delegated the signed-in user's storage credentials. Replace with **UC storage credentials and grants**. |
+
+> Exam angles:
+> - "Notebook must call Azure Key Vault / Event Hubs management APIs with no secret" → **UC service credential** + `getServiceCredentialsProvider`.
+> - "Use a service credential from a SQL warehouse" → wrap it in a **UC Python UDF**.
+> - "Migrate off credential passthrough" → **UC storage credentials + grants**.
+
+### Key takeaways
+
+- Access connectors carry system- or user-assigned identities. Grant Storage Blob Data Contributor, plus the Queue, Storage Account, and EventGrid roles for file events.
+- Storage firewalls admit the connector as a trusted service or a resource instance rule. Serverless needs an NSP service tag rule or an NCC private endpoint.
+- Key Vault-backed scopes: one vault per scope, access-policy model only, read-only, Get and List for the AzureDatabricks app, created by a user with Contributor-level rights on the vault.
+- Credential passthrough is deprecated from DBR 15.0. Storage credentials and grants replace it.
+- Service credentials (GA, DBR 16.2+) govern non-storage Azure services per principal through an access connector.
+
+### Course vs docs
+
+- **Event Grid role name, again.** This lesson says **EventGrid Data Contributor** on the resource group. [S1 1.5](S1-workspace-administration.md#15-unity-catalog-setup-on-azure) found most docs pages say **EventGrid EventSubscription Contributor**. Same discrepancy, still unresolved. On an exam, pick whichever Event Grid role the options offer, and recheck the docs.
+- **Key Vault and AzureDatabricks app.** Consistent with 2.1: the same app ID gets Key Vault permissions for both **CMK** (wrapKey, unwrapKey) and **secret scopes** (Get, List).
+- Things likely to change: file events on by default (Feb 12, 2026), service endpoint policies GA (Feb 23, 2026), UC external secrets backed by Key Vault (Beta).
+
+### Official references (from the lesson, checked 2026-10-27)
+
+- [Azure managed identities for UC](https://learn.microsoft.com/en-us/azure/databricks/connect/unity-catalog/cloud-storage/azure-managed-identities)
+- [Storage firewall support](https://learn.microsoft.com/en-us/azure/databricks/security/network/storage/firewall-support)
+- [Secrets](https://learn.microsoft.com/en-us/azure/databricks/security/secrets/)
+- [Credential passthrough (archived)](https://learn.microsoft.com/en-us/azure/databricks/archive/credential-passthrough/)
+- [Service credentials](https://learn.microsoft.com/en-us/azure/databricks/connect/unity-catalog/cloud-services/service-credentials)
+- [Use service credentials](https://learn.microsoft.com/en-us/azure/databricks/connect/unity-catalog/cloud-services/use-service-credentials)
+
+### ⚡ Quick review
+
+- [ ] System- vs user-assigned identity on a connector: when does each make sense?
+- [ ] Why does the workspace storage account firewall feature need a connector outside the managed RG?
+- [ ] Credentials per metastore limit
+- [ ] The 4 roles and their scopes. What's the container-only alternative to Blob Data Contributor?
+- [ ] File events: on by default since when? Automatic vs Provided, and which storage tier forces Provided?
+- [ ] Trusted services vs resource instance rule: which is tighter, and why?
+- [ ] How does serverless get through a storage firewall now? What stopped working?
+- [ ] Key Vault-backed scope: vault permission model, who can create one, what Databricks gets on the vault
+- [ ] Secret scope limits (scopes, secrets, value size)
+- [ ] What's redacted in notebook output, and what isn't?
+- [ ] Credential passthrough status and replacement
+- [ ] Service credentials: GA date, DBR version, privilege, how to use from a SQL warehouse
+
+---
+
+<!-- Next: 2.5 Integrating Azure Services -->

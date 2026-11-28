@@ -54,4 +54,4 @@ Score: **7/7**. Placeholder-only format instructions.
 
 ### Weak spots
 
-- None this round. Three perfect scores in a row on Section 2, so make the next quiz harder (mixed 2.1–2.3, more distractors drawn from neighbouring facts).
+- None this round. Westley said the current difficulty is fine (2026-11-28), so keep this style.
