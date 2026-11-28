@@ -55,3 +55,21 @@ Score: **7/7**. Placeholder-only format instructions.
 ### Weak spots
 
 - None this round. Westley said the current difficulty is fine (2026-11-28), so keep this style.
+
+## 2.4 Storage and Key Vault Integration (2026-11-28)
+
+Score: **7/7**. Placeholder-only format instructions.
+
+| # | Topic | Answer | Correct | Result |
+|---|---|---|---|---|
+| 1 | Connector recreated often → user-assigned identity (survives, pre-grantable) | B | B | ✓ |
+| 2 | Only your connector through the firewall: resource instance rule, then drop trusted services (TWO) | AC | AC | ✓ |
+| 3 | Serverless 403 after subnet allowlisting → NSP Transition + `AzureDatabricksServerless` tag, or NCC PE | D | D | ✓ |
+| 4 | Order: access-policy vault → create scope as KV Contributor user → grant READ → `dbutils.secrets.get` | BDCA | BDCA | ✓ |
+| 5 | UNAUTHENTICATED on scope creation → caller needs KV Contributor/Contributor/Owner on the vault | A | A | ✓ |
+| 6 | Scope reads every secret in its vault; one vault per scope, no RBAC vaults (TWO) | BD | BD | ✓ |
+| 7 | Non-storage Azure API with no secret, also from a warehouse → UC service credential + Python UDF | C | C | ✓ |
+
+### Weak spots
+
+- None this round.
