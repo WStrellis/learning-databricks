@@ -558,4 +558,188 @@ Overlap with S1: the access connector basics, the 4-step storage credential setu
 
 ---
 
-<!-- Next: 2.5 Integrating Azure Services -->
+## 2.5 Integrating Azure Services
+
+Lecture, 12 min. Theme: *one right auth answer per integration.*
+
+Objectives: connect ADF, Azure DevOps, and Power BI to Databricks; pick the correct auth per integration.
+
+**Summary table** (lesson's closing table, moved up):
+
+| Integration | Identity to use | Where the data flows |
+|---|---|---|
+| **Azure Data Factory** | **User-assigned managed identity**, Contributor on the workspace | ADF calls the Jobs API |
+| **Azure DevOps Git folders** | **Entra ID (same tenant)** or a **DevOps PAT (cross-tenant)** | Workspace pulls and pushes to Repos |
+| **Azure DevOps Pipelines** | **Workload identity federation** or **Databricks token federation** | Pipeline deploys bundles |
+| **Power BI** | **Viewer's Entra identity (SSO)** or a **Databricks-managed service principal** | Power BI queries a SQL warehouse |
+| **Microsoft Purview** | **Purview managed identity** as an Entra-managed service principal | Purview scans UC metadata and lineage |
+| **Azure OpenAI** (partner-powered AI features) | **Nothing to configure**: Databricks-managed, governed by the account and workspace setting | Genie Code, Genie Agents, Genie One, and AI-generated comments call Azure OpenAI or Anthropic on Databricks |
+
+### A. Azure Data Factory ⚠️
+
+| Linked service authentication | Activities | Recommendation |
+|---|---|---|
+| **Managed service identity** (system-assigned) or **User Assigned Managed Identity**: grant the identity **Contributor on the workspace resource** | **Notebook, Jar, and Python** activities on an existing cluster, a pool, or a new job cluster | Define the workload as a **job in a Declarative Automation Bundle**. Orchestrate it from ADF with the **Job activity**. |
+| **Access Token** (a PAT) is still offered and **still legacy** | **Databricks Job activity**: runs an **existing job**, including **serverless** jobs, with **job parameters**. **Data Factory only, not Synapse.** Job parameters need **self-hosted IR 5.52.0.0 or later**. | Use a **user-assigned managed identity** registered as an **Entra-managed SP** in the workspace |
+| **There's no Entra client-secret option** in the linked service | The Job activity runs on serverless, so the linked service uses the **Serverless** option instead of a cluster | **Keep secrets out of linked services** entirely |
+
+**Lakeflow Jobs is the direction. Orchestrating from ADF is supported.**
+- Databricks positions **Lakeflow** (**Lakeflow Connect** for ingestion, **Spark Declarative Pipelines** for transformation, **Lakeflow Jobs** for orchestration) as the unified data engineering platform on Azure, with Lakeflow Jobs as the native orchestrator.
+- Orchestrating Databricks jobs **from ADF remains supported**. The Job activity is the bridge while Databricks-centric orchestration moves into Lakeflow Jobs.
+- On the Microsoft side, **ADF stays fully supported**, but new innovation goes into **Fabric Data Factory**, which offers a **preview upgrade experience from ADF with no deadline**. So an ADF estate has a platform decision to make either way.
+
+| What Lakeflow Jobs gives you | Migration approach |
+|---|---|
+| Task DAGs with **if/else and for-each** control flow, retries, timeouts, backfills, and notifications, defined in the UI or in a bundle | **Inventory and classify** ADF pipelines: orchestration of Databricks activities → Lakeflow Jobs task graph. **Copy activities** from SaaS apps, databases, and storage → **Lakeflow Connect**. Anything on a **self-hosted IR** needs a **connectivity plan first** (Section 3). |
+| **Schedule, file-arrival, table-update, and continuous triggers**, so data drives the run instead of a polling pipeline | Migrate **domain by domain** with ADF and Lakeflow **running side by side**, compare outputs, then switch the schedule and decommission the ADF pipeline |
+| **Serverless** compute, **UC lineage and system tables** for every run, and the workspace identity model: **no integration runtime, no linked service, no PAT** | Ask your Databricks account team what ADF migration assessment and accelerator tooling is available |
+| A **Power BI task** (Public Preview) that publishes semantic models at the end of the pipeline | |
+
+> Exam angles:
+> - "ADF triggers a Databricks job with no secrets" → **user-assigned MI**, Contributor on the workspace (or registered as an Entra-managed SP), **Job activity**.
+> - "ADF linked service with an Entra client secret" → **not an option**. MSI/UAMI or (legacy) access token.
+> - "Run a serverless job from Synapse pipelines with the Job activity" → **not supported**. The Job activity is Data Factory only.
+> - "Job parameters from ADF fail on a self-hosted IR" → upgrade to **5.52.0.0+**.
+
+### B. Azure DevOps: Git folders and pipelines ⚠️
+
+**Entra ID is enough for same-tenant Azure DevOps.**
+- If the DevOps organization is linked to the **same Entra tenant** as the workspace, **Git folders authenticate automatically with your Entra identity**. Set the provider to **Azure DevOps Services** under **Linked accounts** and enter **no token**.
+- A **DevOps PAT** is needed **only when the organization is in a different tenant**. The symptom: ***Unable to parse credentials from Azure Active Directory account***.
+- **Service principals** use the **Azure DevOps Services (Microsoft Entra ID)** provider with a **federated credential on the Entra app**, and need **Basic access or higher** in the DevOps organization.
+- (Recall the 2.1 side effect: a Conditional Access policy on Azure DevOps can break Git folder clones.)
+
+| Pipeline authentication | How | Auth type |
+|---|---|---|
+| **ARM service connection with workload identity federation** | Run every Databricks CLI command inside **`AzureCLI@2`** with **`useGlobalConfig: true`**. The CLI picks up the Azure CLI login. | `azure-cli` |
+| **Databricks token federation** for Azure DevOps | Federation policy: issuer `https://vstoken.dev.azure.com/{org-id}`, audience `api://AzureADTokenExchange`, subject `p://{org}/{project}/{pipeline}`. The pipeline sets **`SYSTEM_ACCESSTOKEN`**. | `azure-devops-oidc` |
+| **Self-hosted agent with a managed identity** | Register the identity in the workspace. Contributor on the workspace resource. | `azure-msi` |
+
+**`azure-pipelines.yml`: deploy a bundle with Databricks token federation** (from the lesson):
+
+```yaml
+variables:
+  DATABRICKS_HOST: https://adb-{workspace-id}.{n}.azuredatabricks.net
+  DATABRICKS_AUTH_TYPE: azure-devops-oidc
+  DATABRICKS_CLIENT_ID: "{service-principal-application-id}"
+steps:
+  - script: curl -fsSL https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh | sh
+    displayName: Install Databricks CLI
+  - script: |
+      databricks bundle validate -t prod
+      databricks bundle deploy -t prod
+    env:
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+```
+
+> Exam angles:
+> - "Git folder asks for a DevOps PAT, error *Unable to parse credentials from Azure Active Directory account*" → the DevOps org is in **another tenant**. Same tenant needs no token.
+> - "Pipeline uses an ARM service connection (WIF), Databricks CLI can't authenticate" → run it inside **`AzureCLI@2`** with **`useGlobalConfig: true`** (`azure-cli` auth).
+> - "Azure DevOps pipeline, no service connection, no stored secret" → **Databricks token federation** (`azure-devops-oidc`) with `SYSTEM_ACCESSTOKEN`.
+
+### C. Power BI ⚠️
+
+| Entra ID single sign-on | Service principals | Publish to Power BI workspace |
+|---|---|---|
+| Desktop and the service sign in with **Microsoft Entra ID**. **DirectQuery reports can run as the viewer's own identity.** | **Client credentials** (Databricks OAuth M2M) in Desktop from the **May 2025 release (2.143.878.0)**. *Databricks Client Credentials* or *Service Principal* (Entra) in the service. | From **Catalog Explorer**: publish tables or a schema as a semantic model in **DirectQuery or Import** mode |
+| **Unity Catalog grants then govern what each viewer sees.** No shared service account. | **Entra-managed principals can't refresh past one hour.** Prefer **Databricks-managed** (2.3). | Needs **Premium capacity, PPU, or Fabric capacity**, the **XMLA endpoint read-write**, a **SQL warehouse**, and consent to the **Databricks Dataset Publishing Integration** app |
+| **ADBC is the default driver** for new connections since **February 20, 2026** | **PATs remain the legacy option** | **Home tenant only.** A **Power BI task in Jobs** automates refreshes through a Power BI connection in UC. |
+
+**Beyond the connection: the cheat sheet and the newer options**
+
+| Power BI cheat sheet | Migrating reports to AI/BI | Low-latency serving |
+|---|---|---|
+| **Parameterise the workspace and warehouse** so one report moves between environments. Publish from Catalog Explorer or the Power BI job task instead of hand-building semantic models. | **Genie Code imports** a Power BI template (`.pbit`) or a Tableau workbook with **`/importBI`**, or *Import from Power BI* on the dashboard list page, and builds an **AI/BI dashboard** | **Lakehouse Real-Time (Lakehouse//RT)**, **Beta** at the time of writing: a **serverless warehouse type** for **sub-second reads at high concurrency** (dashboards and apps serving hundreds to thousands of users) |
+| **DirectQuery for fact tables and Dual for dimensions** (composite and hybrid models). Prefer **DirectQuery over Import** to keep UC governance and auditability. | Power BI imports use **UC metric views by default**. Tableau imports use dashboard-local metrics by default unless matching UC metric views can be reused. | Your account team enables it for the account, a workspace admin turns on the preview, and **Real-Time** appears as a warehouse type. Desktop reaches it through the **ADBC driver over the Statement Execution API**. The service connects through an **on-premises data gateway**. |
+| User-defined or automatic **aggregations**, **incremental refresh**, *Apply all slicers* buttons, *Assume referential integrity*, and DirectQuery parallelism settings (connections per source, simultaneous evaluations, MaxParallelismPerQuery) | **Bulk import** takes **2 to 100 files** from a volume and runs in the background. **Promote the metric views to UC** so later migrations reuse them. | **Read-only SQL** on UC managed tables, materialized views, and metric views. **No ABAC, no CSP, and no serverless egress control yet.** |
+| Move transformations **left into gold tables and SQL views** instead of DAX calculated columns. Use **Performance Analyzer** to find the slow visual. | Needs **partner-powered AI features** enabled at account and workspace level (D) | |
+
+> Exam angles:
+> - "Each viewer should only see rows UC allows them" → **Entra SSO** with DirectQuery (viewer's identity).
+> - "Scheduled refresh as a service account" → **Databricks-managed SP** (M2M). Not an Entra SP (1-hour limit).
+> - "Publish to Power BI workspace from Catalog Explorer fails" → check **Premium/PPU/Fabric capacity**, **XMLA read-write**, consent to the **Dataset Publishing Integration** app, and **home tenant**.
+> - "Fact table modelling advice" → **DirectQuery for facts, Dual for dimensions**.
+> - "Lakehouse//RT with ABAC-protected tables" → **not supported yet**.
+
+### D. Purview, Azure OpenAI, and the rest
+
+**Microsoft Purview (awareness level).**
+- Purview registers an **Azure Databricks Unity Catalog** source and scans **metastore, catalogs, schemas, tables, views, columns, and tags**.
+- Lineage comes from **`system.access.table_lineage`** and **`column_lineage`**. The **`system.access` schema must be enabled**, and the scanning identity needs **SELECT** on both.
+- Auth: **Purview's system-assigned managed identity registered as an Entra-managed SP**, or an Entra SP, or a PAT held in Key Vault. Connects through a **running SQL warehouse**.
+- **Purview catalogs what UC governs. It doesn't replace UC grants.**
+
+**Partner-powered AI features: the Azure OpenAI integration behind Genie.**
+- **What it is:** an **account and workspace setting** (account console Settings → Feature enablement, with an **Enforce** option; workspace Settings → Advanced) that lets AI assistive features use models **hosted by a partner**. On Azure: **Azure OpenAI service** or **Anthropic on Databricks** (the latter on endpoints inside the Databricks security perimeter).
+- **On by default** for every workspace **without the compliance security profile**, and **off by default on CSP workspaces** (Section 3). Changes are **account-level audit events**.
+- **What depends on it:** **Genie Agents** (chat and agent mode), **Genie One** chat, **Genie App Builder**, **Genie Code agentic capabilities**, AI-assisted dashboard visualizations, and synthetic data generation are **unavailable with it off**. **LLM judges** need an explicitly selected model. **Genie Code autocomplete** uses a Databricks-hosted model either way. AI-generated comments use Databricks-hosted models when it's off, which **outside the US and EU also needs cross-Geo processing** (the per-workspace *Enforce data processing within workspace Geography for Designated Services* toggle on the Security and compliance tab, **enforced by default only on CSP workspaces**).
+- **Azure lifecycle:** the Azure docs describe the account and workspace controls **with no retirement deadline**. The AWS docs announce a removal date, which doesn't apply to Azure unless the Azure page says so.
+
+**ADI Services.** Services Databricks makes available for integration into your Azure Databricks environment: **hosted partner models such as OpenAI and Google Gemini**, served through **Foundation Model APIs pay-per-token** with the standard data residency settings.
+- Access needs **ADI Services eligibility**, which the **Databricks account team confirms along with pricing**, plus the separate **Integration with ADI Services** account setting.
+- The **Genie Code CLI** lists ADI enablement as a prerequisite. The other Genie features above depend on the **partner-powered AI features** setting instead.
+- This explains the S1 1.1 phrase "only ADI Services bill directly" under the Databricks Order with an Azure Commit.
+
+> Exam angles:
+> - "Purview shows no lineage for UC tables" → enable the **`system.access` schema** and grant **SELECT** on `table_lineage` and `column_lineage` to the scanning identity. Also needs a **running SQL warehouse**.
+> - "Genie Agents unavailable in one workspace" → check **partner-powered AI features** (off by default on **CSP** workspaces, or enforced off at the account).
+> - "Turn off Azure OpenAI use everywhere so workspaces can't override" → account console **Feature enablement** with **Enforce**.
+> - "What do I configure in Azure to connect Azure OpenAI for Genie?" → **nothing**. Databricks manages it.
+
+### Key takeaways
+
+- ADF: managed identity (user-assigned preferred) with Contributor on the workspace. Use the Job activity to run bundle-defined jobs, serverless included, and plan the move of Databricks-centric orchestration into Lakeflow Jobs.
+- Azure DevOps Git folders authenticate with Entra ID automatically in the same tenant. A DevOps PAT is only for cross-tenant organizations.
+- Pipelines deploy bundles through workload identity federation (`azure-cli`) or Databricks token federation (`azure-devops-oidc`).
+- Power BI: Entra SSO for viewers, Databricks-managed SPs for refreshes, Publish to Power BI workspace from Catalog Explorer. Follow the cheat sheet (DirectQuery plus Dual, aggregations, logic in gold tables), and know `/importBI` into AI/BI dashboards and Lakehouse//RT for low-latency serving.
+- Purview scans UC metadata and lineage with its managed identity. Governance stays in UC.
+- Partner-powered AI features are the switch behind Genie Agents, Genie One, and Genie Code agentic mode: on by default except under CSP, enforceable at the account. ADI Services is a separate setting with account eligibility requirements.
+
+### Course vs docs
+
+- **S1 1.1 open question resolved:** "ADI Services" is real (hosted partner models via Foundation Model APIs, gated by account-team eligibility and the *Integration with ADI Services* setting). I updated the S1 note to point here.
+- Fits with 2.3: the Power BI one-hour limit for Entra-managed SPs, and `azure-devops-oidc` federation with issuer `vstoken.dev.azure.com` and audience `api://AzureADTokenExchange`.
+- **ADF linked service "Contributor on the workspace"** is the Azure RBAC first-contact path from 2.3. Registering the identity as an Entra-managed SP in the workspace (the lesson's recommendation) avoids relying on that.
+- Things likely to change, a lot: Lakehouse//RT (Beta), the Power BI task in Jobs (Public Preview), Fabric Data Factory upgrade (preview), Genie product names, ADBC as default driver (Feb 20, 2026), and the partner-powered AI dependency list.
+
+### Official references (from the lesson, checked 2026-10-27)
+
+- [Lakeflow Jobs](https://learn.microsoft.com/en-us/azure/databricks/jobs/)
+- [Git provider access tokens](https://learn.microsoft.com/en-us/azure/databricks/repos/get-access-tokens-from-git-provider)
+- [Automate Git with Microsoft Entra](https://learn.microsoft.com/en-us/azure/databricks/repos/automate-with-ms-entra)
+- [Azure DevOps auth provider](https://learn.microsoft.com/en-us/azure/databricks/dev-tools/auth/provider-azure-devops)
+- [Power BI](https://learn.microsoft.com/en-us/azure/databricks/partners/bi/power-bi/)
+- [Power BI M2M](https://learn.microsoft.com/en-us/azure/databricks/partners/bi/power-bi/m2m)
+- [Power BI cheat sheet](https://learn.microsoft.com/en-us/azure/databricks/cheat-sheet/power-bi)
+- [Import BI into AI/BI dashboards](https://learn.microsoft.com/en-us/azure/databricks/dashboards/manage/import-bi)
+- [Real-time SQL warehouse](https://learn.microsoft.com/en-us/azure/databricks/compute/sql-warehouse/real-time)
+- [Partner-powered AI features](https://learn.microsoft.com/en-us/azure/databricks/databricks-ai/partner-powered)
+- [Databricks Geos](https://learn.microsoft.com/en-us/azure/databricks/resources/databricks-geos)
+- [ADF compute linked services](https://learn.microsoft.com/en-us/azure/data-factory/compute-linked-services)
+- [ADF Databricks Job activity](https://learn.microsoft.com/en-us/azure/data-factory/transform-data-databricks-job)
+- [ADF Databricks Notebook activity](https://learn.microsoft.com/en-us/azure/data-factory/transform-data-databricks-notebook)
+- [Purview: register and scan Azure Databricks UC](https://learn.microsoft.com/en-us/purview/register-scan-azure-databricks-unity-catalog)
+- [ADI](https://docs.databricks.com/adi)
+- [Genie Code CLI](https://learn.microsoft.com/en-us/azure/databricks/genie-code/genie-code-cli)
+- [Upgrade ADF pipelines to Fabric Data Factory](https://learn.microsoft.com/en-us/fabric/data-factory/how-to-upgrade-your-azure-data-factory-pipelines-to-fabric-data-factory)
+- [Power BI task in Jobs](https://learn.microsoft.com/en-us/azure/databricks/jobs/tasks/powerbi)
+
+### ⚡ Quick review
+
+- [ ] ADF linked service: which auth options exist, which is legacy, and which is missing?
+- [ ] ADF Job activity: what it runs, where it isn't available, and the self-hosted IR version for job parameters
+- [ ] Lakeflow Jobs vs ADF: what's the direction on each side (Databricks, Microsoft)?
+- [ ] How do you map ADF pipeline pieces to Lakeflow (orchestration, Copy, self-hosted IR)?
+- [ ] Git folders with Azure DevOps: same tenant vs cross-tenant. What's the cross-tenant error?
+- [ ] 3 ways an Azure DevOps pipeline authenticates, and the auth type for each
+- [ ] Power BI: SSO vs SP. Which SP type, and why?
+- [ ] Publish to Power BI workspace: the 4 prerequisites and the tenant limit
+- [ ] DirectQuery vs Import vs Dual in the cheat sheet
+- [ ] What does Lakehouse//RT not support yet?
+- [ ] Purview lineage: which system tables, what permission, what compute?
+- [ ] Partner-powered AI features: default on/off, what breaks when off, how to enforce
+- [ ] ADI Services vs partner-powered AI features
+
+---
+
+<!-- Next: 2.6 Monitoring, Policy, and Cost Integrations -->
