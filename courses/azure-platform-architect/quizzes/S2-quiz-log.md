@@ -37,3 +37,21 @@ Score: **7/7** (6/6 on 2.2, plus one Section 1 re-test). Placeholder-only format
 
 - **Managed RG deny assignment: fixed** on this re-test (missed in the S1 mixed quiz and the 2.1 quiz). Re-test once more in a later section to confirm it has stuck.
 - 2.2 content: none this round.
+
+## 2.3 Service Principals, Managed Identities, and API Auth (2026-11-28)
+
+Score: **7/7**. Placeholder-only format instructions.
+
+| # | Topic | Answer | Correct | Result |
+|---|---|---|---|---|
+| 1 | Power BI M2M fails after about an hour with an Entra SP → Databricks-managed SP | C | C | ✓ |
+| 2 | ADF with no secrets: register MI as Entra SP by client ID; token for the AzureDatabricks resource (TWO) | AD | AD | ✓ |
+| 3 | Contributor not in workspace → two management-token headers on first call | B | B | ✓ |
+| 4 | Order: create SP → federation policy → workflow env vars → run | DBAC | DBAC | ✓ |
+| 5 | 90-day PAT cap: `maxTokenLifetimeDays` per workspace, new tokens only, revoke old via Token report | A | A | ✓ |
+| 6 | PATs: 90-day idle revocation; toggle off/on restores unexpired tokens (TWO) | BC | BC | ✓ |
+| 7 | `ARM_USE_MSI=true` + `ARM_CLIENT_ID` → `azure-msi` | D | D | ✓ |
+
+### Weak spots
+
+- None this round. Three perfect scores in a row on Section 2, so make the next quiz harder (mixed 2.1–2.3, more distractors drawn from neighbouring facts).
