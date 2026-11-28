@@ -73,3 +73,21 @@ Score: **7/7**. Placeholder-only format instructions.
 ### Weak spots
 
 - None this round.
+
+## 2.5 Integrating Azure Services (2026-11-28)
+
+Score: **7/7**. Placeholder-only format instructions.
+
+| # | Topic | Answer | Correct | Result |
+|---|---|---|---|---|
+| 1 | ADF with no PATs or secrets → user-assigned MI (Contributor or Entra-managed SP) | D | D | ✓ |
+| 2 | ADF Job activity: serverless via Serverless option; SHIR 5.52.0.0+ for job parameters (TWO) | BC | BC | ✓ |
+| 3 | "Unable to parse credentials from Azure Active Directory account" → cross-tenant DevOps, use a DevOps PAT | A | A | ✓ |
+| 4 | Per-viewer UC row filters in Power BI → Entra SSO + DirectQuery | C | C | ✓ |
+| 5 | Order: inventory → rebuild in Lakeflow → side by side → switch and decommission | DCAB | DCAB | ✓ |
+| 6 | Purview lineage: `system.access` + SELECT on lineage tables; running SQL warehouse (TWO) | AD | AD | ✓ |
+| 7 | Genie Agents missing on a CSP workspace → partner-powered AI features off by default under CSP | B | B | ✓ |
+
+### Weak spots
+
+- None this round.
