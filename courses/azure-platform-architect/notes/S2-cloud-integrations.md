@@ -742,4 +742,155 @@ steps:
 
 ---
 
-<!-- Next: 2.6 Monitoring, Policy, and Cost Integrations -->
+## 2.6 Monitoring, Policy, and Cost Integrations
+
+Lecture, 12 min. Theme: *Azure's second view of everything.*
+
+Objectives: route diagnostic logs to Log Analytics and compare them with system tables; apply Azure Policy built-ins for Databricks.
+
+Azure gives Databricks admins a second view: **diagnostic logs** beside the audit system table, **Azure Policy** beside workspace settings, and **Cost Management** beside billing tables. This lesson covers what each Azure-side integration adds and where it falls short of the Databricks-side source.
+
+Overlap with S1: billing system tables, tag propagation, and Cost Management vs list price are in [S1 1.6 Operating Azure Databricks Estates](S1-workspace-administration.md#16-operating-azure-databricks-estates).
+
+### A. Diagnostic settings and the audit system table ⚠️
+
+**The same audit event in Log Analytics and the audit system table** (lesson diagram):
+
+```mermaid
+flowchart LR
+    ev["Workspace event<br/>secrets getSecret by amara"]
+    diag["Azure diagnostic setting<br/>categories per service"]
+    la["Log Analytics<br/>DatabricksSecrets table, KQL"]
+    sen["Microsoft Sentinel<br/>rules on the same tables"]
+    sys["system.access.audit<br/>SQL, 365 days, account-level too"]
+    ev --> diag --> la --> sen
+    ev --> sys
+```
+
+| Diagnostic settings | `system.access.audit` | What diagnostics don't carry |
+|---|---|---|
+| **Premium** plan. Destinations: **Log Analytics, a storage account, or Event Hubs**. Events typically land **within 15 minutes**. | **The complete source** (Public Preview): **workspace-level and account-level** events, with `audit_level`, `service_name`, `action_name`, `request_params`, and `response` | **No account-level events at all**: account users and groups, federation policies, network connectivity configurations, budgets, and **every Unity Catalog event** (the `unityCatalog` service logs at account level with `workspace_id = 0`, and the originating workspace is in `request_params.workspace_id`) |
+| **One category per workspace-level service**, from the Azure Monitor list for `Microsoft.Databricks/workspaces`: `accounts`, `clusters`, `jobs`, `notebook`, `secrets`, `workspace`, `databrickssql`, `deltaPipelines`, `dbfs`, `instancePools`, `sqlPermissions`, and more | **365-day retention**. Regional for workspace events, global for account events. **Account-level rows carry `workspace_id = 0`.** | The Databricks reference also marks the legacy **`groups`** service and **`clusterPolicies`** as **unavailable through diagnostic settings** |
+| Select **resource-specific destination tables** (`--export-to-resource-specific true`). The category-to-table mapping, for example: `DatabricksAccounts`, `DatabricksSecrets`, `DatabricksClusters`, `DatabricksSQL`. | Databricks **recommends it as the primary audit source**, and keeps a copy for up to a year | Request parameters are **truncated at 100 KB**. **Delivery time isn't guaranteed.** |
+
+**Azure CLI: route the important categories to Log Analytics** (from the lesson):
+
+```bash
+az monitor diagnostic-settings create --name lakeside-dev-audit \
+  --resource /subscriptions/{subscription-id}/resourceGroups/rg-lakeside-dev/providers/Microsoft.Databricks/workspaces/lakeside-dev \
+  --workspace /subscriptions/{subscription-id}/resourceGroups/rg-lakeside-ops/providers/Microsoft.OperationalInsights/workspaces/law-lakeside \
+  --export-to-resource-specific true \
+  --logs '[{"category":"accounts","enabled":true},{"category":"clusters","enabled":true},{"category":"jobs","enabled":true},
+          {"category":"notebook","enabled":true},{"category":"secrets","enabled":true},{"category":"workspace","enabled":true},
+          {"category":"databrickssql","enabled":true}]'
+```
+
+> Exam angles:
+> - "Audit Unity Catalog grants in Log Analytics" → **diagnostic settings don't carry UC events**. Use **`system.access.audit`** (filter `service_name = 'unityCatalog'`, workspace in `request_params.workspace_id`).
+> - "Track account console changes (users, budgets, NCCs)" → **system table**, not diagnostics.
+> - "Diagnostic settings on a Standard-era workspace don't work" → need **Premium**.
+> - "Get `DatabricksSecrets` instead of one AzureDiagnostics table" → **resource-specific** destination tables.
+> - "Is the audit system table complete? How long is it kept?" → **yes (workspace + account), 365 days**.
+
+### B. Sentinel and SIEM patterns
+
+| Log Analytics to Sentinel | Data federation |
+|---|---|
+| **There's no Azure Databricks entry in the Sentinel data connector catalog.** Diagnostic settings deliver the `Databricks*` tables into the Log Analytics workspace behind Sentinel, and analytics rules run **KQL** over them. Alert on failed secret reads, cluster policy bypasses, and out-of-hours account logins. | **Sentinel data lake can federate to Unity Catalog tables** through an **Entra service principal** that holds the **Data Reader** privilege preset plus **External Use Schema** on the catalog, with **external data access enabled on the metastore** and the **client secret in Key Vault**. Useful for correlating Databricks-side tables with Sentinel incidents. Limits: the workspace must be **publicly reachable** (private endpoints aren't supported for this path), federation is **read-only**, supports **hybrid (classic) workspaces only**, and a tenant gets **at most 100 connector instances**. |
+
+| Databricks-side alerting | Lakewatch |
+|---|---|
+| **Jobs or Lakeflow pipelines** reading `system.access.audit` on a schedule can publish filtered security events to **Event Hubs or Service Bus**, and catch the **account-level events that diagnostics never see** | Announced **March 24, 2026**: an **agentic SIEM on the security lakehouse**, built on the lakehouse without moving your data, with automatic **OCSF** normalisation, detection as code, and AI agents for triage and threat hunting. **Private Preview** at the time of writing. It doesn't change the Azure path: Sentinel stays the SOC's view of Microsoft telemetry, and KQL rules on the Databricks tables keep working. |
+
+> Exam angles:
+> - "Install the Azure Databricks connector for Sentinel" → **there isn't one**. Use diagnostic settings → Log Analytics → KQL rules.
+> - "SOC needs UC / account-level events in Sentinel" → a **scheduled job on `system.access.audit`** pushing to **Event Hubs**, or **Sentinel data lake federation** to UC.
+> - "Sentinel federation to a workspace behind Private Link" → **not supported**.
+
+### C. Azure Policy built-ins for Azure Databricks ⚠️
+
+| Built-in definition | Effect options | What it enforces |
+|---|---|---|
+| *Azure Databricks workspaces should be Premium SKU that supports features like private link, customer-managed key for encryption* | Audit, **Deny**, Disabled | **Tier** |
+| *Azure Databricks Workspaces should disable public network access* | Audit, **Deny**, Disabled | `publicNetworkAccess = Disabled` |
+| *Azure Databricks Workspaces should use private link* | Audit, Disabled (**no Deny**) | An approved private endpoint connection exists |
+| *Configure Azure Databricks Workspaces with private endpoints*; *Configure Azure Databricks workspace to use private DNS zones* | **DeployIfNotExists**, Disabled | **Remediation** for Private Link |
+| *Azure Databricks Workspaces should be in a virtual network* | Audit, **Deny**, Disabled | **VNet injection** |
+| *Azure Databricks Clusters should disable public IP* | Audit, **Deny**, Disabled | **Secure cluster connectivity** |
+| *Resource logs in Azure Databricks Workspaces should be enabled*; *Configure diagnostic settings for Azure Databricks Workspaces to Log Analytics workspace* | **AuditIfNotExists / DeployIfNotExists** | **Diagnostic settings** |
+
+That's **nine built-ins** (two rows hold two definitions each).
+
+**Policy caveats:**
+- **There's no built-in policy for customer-managed keys.** CMK is only mentioned in the Premium SKU policy's **title**.
+- The managed resource group sits behind the **system deny assignment** from [S1 1.1](S1-workspace-administration.md#11-azure-databricks-service-architecture). It applies to every principal it doesn't exclude, **including the managed identity of an Azure Policy remediation task**. So put tags and policy on the **workspace resource**, and use **Databricks compute tags** for what lives in the managed group.
+
+> Exam angles:
+> - "Block creation of workspaces without VNet injection" → *should be in a virtual network* with **Deny**.
+> - "Enforce SCC (no public IPs on cluster nodes)" → *Clusters should disable public IP*.
+> - "Automatically create private endpoints / DNS for new workspaces" → the **DeployIfNotExists** Private Link policies.
+> - "Deny workspaces without a private endpoint" → *should use private link* has **no Deny**. Use *disable public network access* (Deny) instead, or remediate with DINE.
+> - "Built-in policy to require CMK" → **none exists**. Custom policy.
+> - "Policy remediation fails to tag VMs in the managed RG" → the **deny assignment** blocks it. Tag the workspace / use Databricks compute tags.
+
+### D. Defender, the security baseline, and cost visibility
+
+| Microsoft Defender for Cloud | System tables for cost | Azure Cost Management |
+|---|---|---|
+| **No Databricks-specific Defender plan exists** | **`system.billing.usage`**: DBUs per SKU with `custom_tags`, `usage_metadata`, `identity_metadata`, and record types for restatements | **The invoice**: Databricks DBU meters beside the VM, disk, storage, and network meters, **after reservations and negotiated rates** |
+| Defender surfaces the **Azure Policy definitions above** as recommendations and regulatory compliance findings | **`system.billing.list_prices`** converts DBUs to **list-price** dollars | Group by the propagated default tags (`ClusterId`, `ClusterName`, `Creator`, `JobId`) and your custom tags. A custom key that collides with a default is prefixed **`x_`**, and a VM carries **at most 50 tags**. |
+| The **Azure security baseline for Azure Databricks** maps the Microsoft cloud security benchmark to the service. It's flagged as based on an **older benchmark version**. | **Serverless usage policies** (Public Preview) tag serverless workloads that no VM tag can reach | |
+
+> Exam angles:
+> - "Turn on Defender for Databricks" → **no such plan**. Defender shows the Policy recommendations.
+> - "Actual invoiced cost by team" → **Cost Management** (after discounts) grouped by tags. "DBUs by job at list price" → **`system.billing.usage` × `list_prices`**.
+
+### Key takeaways
+
+- Diagnostic settings (Premium) stream per-service categories to Log Analytics tables named `Databricks{Category}`. `system.access.audit` is the complete source, with account-level events.
+- Diagnostics omit account-level events (every Unity Catalog event included), cluster policies, and legacy groups. Ingestion is about 15 minutes and not guaranteed.
+- Sentinel has no Databricks connector: use the Log Analytics tables with KQL rules, or federate to Unity Catalog. Lakewatch (Private Preview) is the Databricks-native SIEM option beside it.
+- Nine Azure Policy built-ins cover tier, public network access, Private Link, VNet injection, public IPs, and resource logs. None covers CMK.
+- Defender has no Databricks plan. Cost is reconciled between Cost Management meters and billing system tables, on tags.
+
+### Course vs docs
+
+- Consistent with [S1 1.6](S1-workspace-administration.md#16-operating-azure-databricks-estates): Cost Management is after discounts, billing tables are list price, `x_` prefix on tag collisions, 50-tag cap.
+- Consistent with 2.2: AIM-created identities show up in `system.access.audit` (`autoUserCreation`), which diagnostics wouldn't show since they're account-level.
+- `system.access.audit` is labelled **Public Preview** here, yet it's the recommended primary source. Recheck its status.
+- Things likely to change: Lakewatch (Private Preview, announced March 24, 2026), Sentinel data lake federation limits (100 instances, classic-only, no private endpoints), serverless usage policies (Public Preview), and the security baseline version.
+
+### Official references (from the lesson, checked 2026-10-27)
+
+- [Audit log delivery](https://learn.microsoft.com/en-us/azure/databricks/admin/account-settings/audit-log-delivery)
+- [Audit log system table](https://learn.microsoft.com/en-us/azure/databricks/admin/system-tables/audit-logs)
+- [Billing system tables](https://learn.microsoft.com/en-us/azure/databricks/admin/system-tables/billing)
+- [Usage (account settings)](https://learn.microsoft.com/en-us/azure/databricks/admin/account-settings/usage)
+- [Usage detail tags](https://learn.microsoft.com/en-us/azure/databricks/admin/account-settings/usage-detail-tags)
+- [Azure Monitor: Databricks workspace logs](https://learn.microsoft.com/en-us/azure/azure-monitor/reference/supported-logs/microsoft-databricks-workspaces-logs)
+- [Sentinel data lake federation setup](https://learn.microsoft.com/en-us/azure/sentinel/datalake/data-federation-setup)
+- [Azure Policy built-ins](https://learn.microsoft.com/en-us/azure/governance/policy/samples/built-in-policies)
+- [Defender for Cloud recommendations reference](https://learn.microsoft.com/en-us/azure/defender-for-cloud/recommendations-reference-data)
+- [Lakewatch](https://www.databricks.com/product/lakewatch)
+- [Lakewatch announcement](https://www.databricks.com/company/newsroom/press-releases/databricks-enters-security-market-launch-lakewatch-new-agentic-siem)
+- [Audit logs reference](https://learn.microsoft.com/en-us/azure/databricks/admin/account-settings/audit-logs)
+- [az monitor diagnostic-settings](https://learn.microsoft.com/en-us/cli/azure/monitor/diagnostic-settings)
+- [Azure Monitor diagnostic settings](https://learn.microsoft.com/en-us/azure/azure-monitor/platform/diagnostic-settings)
+
+### ⚡ Quick review
+
+- [ ] Diagnostic settings: tier, destinations, latency, and how to get per-category tables
+- [ ] Name 3 kinds of events that diagnostics never carry. Where do UC events show up instead?
+- [ ] `system.access.audit`: scope, retention, and how to spot account-level rows
+- [ ] Why is there no Sentinel connector, and what do you do instead?
+- [ ] Sentinel data lake federation to UC: identity, privileges, and 3 limits
+- [ ] How do you get account-level security events into a SIEM?
+- [ ] Which policy enforces VNet injection? SCC? Which Private Link policy can't Deny?
+- [ ] Which policies remediate (DINE)? Is there a CMK built-in?
+- [ ] Why can't Azure Policy remediation touch the managed RG?
+- [ ] Defender plan for Databricks?
+- [ ] Cost Management vs `system.billing.usage`: which is invoiced, which is list price?
+
+---
+
+<!-- Next: 2.7 Demo: Azure Databricks Cloud Integrations -->
