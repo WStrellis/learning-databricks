@@ -180,6 +180,8 @@ A NAT gateway alone (3.1 D) lets clusters reach **anything**. Regulated estates 
 
 ### A. Hub-and-spoke inspection ⚠️
 
+> **UDR = user-defined route.** A route you add to an Azure **route table** and attach to a subnet. It overrides Azure's default **system routes**, which send internet-bound traffic straight out. Each route is an address prefix (a CIDR or a service tag) plus a **next hop type**: Internet, Virtual appliance (a firewall's private IP), Virtual network gateway, VNet, or None (drop).
+
 - Each workspace is **VNet-injected into a spoke**. A UDR sends everything not bound for Azure Databricks services to **Azure Firewall** (or an NVA) in the **hub**. The firewall applies **FQDN allow-lists** before traffic reaches the internet.
 
 ```mermaid
