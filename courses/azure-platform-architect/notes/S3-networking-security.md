@@ -49,7 +49,7 @@ flowchart LR
 | Requirement | Rule |
 |---|---|
 | VNet address space | CIDR between **/16 and /24**, same region and subscription as the workspace |
-| Subnets | Two dedicated subnets: **host** (public) and **container** (private), **sized the same** |
+| Subnets | Two dedicated subnets: **host** (public) and **container** (private). Same size **recommended** (the smaller one caps capacity). |
 | Subnet size | **/26 or larger recommended**, **/28 the smallest** allowed. Names up to 80 characters. |
 | Delegation and NSGs | Azure Databricks configures delegation and NSG rules automatically. **Don't modify them.** |
 | Exclusivity | Subnets **can't be shared** between workspaces or with other Azure resources. Several workspaces **can share one VNet** with separate subnet pairs. |
@@ -69,11 +69,11 @@ max_nodes = 2^(32 - netmask) - 5
 | /24 | **251** |
 | /22 | **1,019** |
 
-Size for **peak concurrent nodes across every cluster and SQL warehouse** in the workspace, plus autoscaling headroom, because the CIDR can't be edited later.
+Size for **peak concurrent nodes across every classic cluster and classic or pro SQL warehouse** in the workspace (serverless doesn't use these subnets), plus autoscaling headroom, because the CIDR can't be edited later.
 
 More details (expandable in the lesson):
 
-- **Update workspace network configuration (Public Preview):** an ARM redeploy with API **`2026-01-01`** can move a workspace from managed VNet to VNet injection, move it to a new VNet, or swap in new subnets.
+- **Update workspace network configuration** (the lesson says Public Preview, the March 2, 2026 release notes say **GA**, see Course vs docs): an ARM redeploy with API **`2026-01-01`** can move a workspace from managed VNet to VNet injection, move it to a new VNet, or swap in new subnets.
   - Terminate all clusters and jobs first, and keep public network access enabled until the migrated workspace works.
   - Most changes land within **15 minutes**.
   - **Terraform isn't supported.** Workspaces with an **Azure Load Balancer** need the account team. A **back-end Private Link** connection breaks **when you move to a new VNet** (per the docs), and you delete the old endpoint and recreate it.
@@ -120,21 +120,22 @@ For a VNet-injected workspace this makes egress design **mandatory**. New worksp
 | **Firewall via UDR** | Route `0.0.0.0/0` to Azure Firewall or an NVA in a hub VNet. Inspection, FQDN allow-lists, and the exfiltration controls of 3.2. |
 | Not recommended | Outbound rules on a standard **load balancer** (Databricks warns against them with SCC), and **public IPs on NICs**, which SCC rules out |
 
-**Route caveat on private subnets:** UDRs with next hop type **Internet** stop working on a private subnet unless an explicit outbound method exists. The service-tag bypass routes in 3.2 assume a NAT gateway is attached, or that the firewall path handles that traffic.
+**Route caveat on private subnets:** UDRs with next hop type **Internet** stop working on a private subnet unless an explicit outbound method exists. A service-tag route with next hop Internet **bypasses the firewall's `0.0.0.0/0` route**, so the firewall can't provide outbound for that traffic. Either attach a NAT gateway, or drop or change the bypass routes so that traffic goes through the firewall (3.2).
 
 ### Key takeaways
 
 - Managed VNet: zero configuration, locked, being retired for new classic workspaces. VNet injection is the production default.
-- VNet /16 to /24, two delegated subnets of the same size, /26 or larger recommended. CIDRs can't be edited after deployment.
+- VNet /16 to /24, two delegated subnets (same size recommended), /26 or larger recommended. CIDRs can't be edited after deployment.
 - Each node uses one IP in each subnet: max nodes = 2^(32 − netmask) − 5.
 - SCC (No Public IP) is on by default and becoming mandatory. The NSG rules are auto-managed, never edit them.
-- New VNets have no default outbound access after March 31, 2026: attach a NAT gateway or route through a firewall before the first cluster launch.
+- Subnets in new VNets created with VNet API versions released after March 31, 2026 have no default outbound access (older pinned API versions keep it): attach a NAT gateway or route through a firewall before the first cluster launch.
 
 ### Course vs docs
 
 - **Matches the docs** (pages updated Oct to Nov 2026): /16 to /24 VNet, /26 recommended and /28 the minimum, 80-character names, no subnet sharing, Network Contributor or `subnets/join/action` + `subnets/write`, CIDRs fixed after deployment, `enableNoPublicIp` true from `2024-05-01`, azurerm 3.41.0+, ports 111 and 2049, the NSG rule table, and `requiredNsgRules`.
 - **Same-size subnets are a recommendation, not a rule.** The docs say "we recommend the size of the subnets match." The lesson's requirements table reads like a hard requirement.
 - **Private Link breakage is narrower in the docs.** The update-workspaces page says the old back-end Private Link connection breaks *after migrating to a new VNet*. The lesson (and my [S1 1.3](S1-workspace-administration.md#13-deploying-workspaces) note) says it more broadly. "Within fifteen minutes" is "most changes," not a guarantee.
+- **Network update status conflict:** the [March 2026 release notes](https://learn.microsoft.com/en-us/azure/databricks/release-notes/product/2026/march) say "Update workspace network configuration to VNet injection is now GA" (March 2, 2026). The lesson, and the VNet injection page (updated 2026-11-02), still say Public Preview. Treat it as GA but recheck.
 - **Not in the current docs:** the 10.139.0.0/16 managed VNet default (S1 1.1 has the same claim from the course) and the `tunnel.{region}.azuredatabricks.net` relay hostname. Both are probably right but I couldn't confirm them on the cited pages.
 - **Firewall UDR as SCC egress:** the SCC page lists only a NAT gateway (and "don't use an egress load balancer"). The firewall option comes from the egress architecture docs, which 3.2 covers.
 - **Default outbound access wording:** the docs say *subnets in new VNets* get `defaultOutboundAccess = false` for API versions released after March 31, 2026. Same meaning as the lesson.

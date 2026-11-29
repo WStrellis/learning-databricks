@@ -334,7 +334,7 @@ output workspaceId string = workspace.properties.workspaceId
 
 | Fixed for life | One-way or preview only | Changeable later |
 |---|---|---|
-| Region, workspace name, `computeMode` | **Managed VNet → VNet injection**: a **Public Preview** ARM update (API `2026-01-01`) with **every cluster stopped**. Terraform doesn't support it, an existing back-end Private Link connection breaks and must be rebuilt, and there's no documented way back. | Pricing tier (upgrade), public network access, required NSG rules |
+| Region, workspace name, `computeMode` | **Managed VNet → VNet injection**: an ARM update (API `2026-01-01`), Public Preview per the course but GA since March 2, 2026 per the release notes (see [S3 3.1](S3-networking-security.md#31-managed-vnet-vs-vnet-injection)), with **every cluster stopped**. Terraform doesn't support it, an existing back-end Private Link connection breaks and must be rebuilt, and there's no documented way back. | Pricing tier (upgrade), public network access, required NSG rules |
 | Managed RG name and workspace storage account name | **Secure cluster connectivity** can be turned on later (VNet injection required; the update can take more than 15 minutes). Turning it off is supported only as a temporary rollback. | Managed services and managed disk customer-managed keys |
 | **Double (infrastructure) encryption** | **Compliance security profile**: treat it as one-way (Section 3 covers the add-on) | Workspace storage firewall and its access connector, diagnostic settings, tags |
 | Managed VNet address prefix; injected subnet CIDR ranges | | NCC attachment, network policy, metastore assignment (account console) |
