@@ -91,7 +91,7 @@ All commercial entry points are Azure entry points, since it's first party.
 ### Course vs docs
 
 - No conflicts found with the DP-750 notes or current docs. The course matches them on: Standard tier gone for new workspaces, Free Edition replacing Community Edition, and serverless compute in the Databricks-managed subscription.
-- The "Databricks Order with an Azure Commit" card says *"only ADI Services bill directly"*. This isn't a typo: lesson 1.4 links "ADI Services" to [docs.databricks.com/adi](https://docs.databricks.com/adi) and says it's an integration setting for eligible accounts, covered in lesson 2.5. Fill in the details then.
+- The "Databricks Order with an Azure Commit" card says *"only ADI Services bill directly"*. This isn't a typo: lesson 1.4 links "ADI Services" to [docs.databricks.com/adi](https://docs.databricks.com/adi) and says it's an integration setting for eligible accounts, covered in lesson 2.5. **Filled in:** see [S2 2.5 ADI Services](S2-cloud-integrations.md#25-integrating-azure-services) (hosted partner models such as OpenAI and Gemini via Foundation Model APIs pay-per-token, gated by account-team eligibility and the separate *Integration with ADI Services* account setting).
 
 ### Official references (from the lesson, checked 2026-10-27)
 
