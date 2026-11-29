@@ -59,5 +59,5 @@ Read from the course syllabus on 2026-11-21. Lessons are SCORM modules unless ma
 - [ ] Intro
 - [ ] S1 Workspace Administration Fundamentals (notes done: 1.1–1.6)
 - [ ] S2 Cloud Integrations (notes done: 2.1–2.6. 2.7 demo: Westley watches the video, no notes)
-- [ ] S3 Networking and Security Fundamentals (notes done: 3.1)
+- [ ] S3 Networking and Security Fundamentals (notes done: 3.1–3.2)
 - [ ] Summary and course quiz (earns the badge)

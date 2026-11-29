@@ -84,7 +84,7 @@ More details (expandable in the lesson):
 ### C. Secure cluster connectivity and the auto-managed NSG ⚠️
 
 - **Secure cluster connectivity (SCC)**, also called **No Public IP (NPIP)**: cluster VMs have **no public IPs** and the VNet has **no open inbound ports**.
-- At cluster creation, each cluster opens an **outbound connection on 443** to the **SCC relay** (the lesson names `tunnel.{region}.azuredatabricks.net`, but the SCC docs page gives no hostname). That's a different address from the web app and REST API. The control plane sends admin requests back through that tunnel.
+- At cluster creation, each cluster opens an **outbound connection on 443** to the **SCC relay** (per-region relay hostnames, such as `tunnel.{region}.azuredatabricks.net`, are listed on the [IP addresses and domains](https://learn.microsoft.com/en-us/azure/databricks/resources/ip-domain-region) page, see 3.2). That's a different address from the web app and REST API. The control plane sends admin requests back through that tunnel.
 - With or without SCC, traffic between the compute plane VNet and the control plane stays on the **Microsoft backbone**.
 
 | Default on | Enable on an existing workspace | Egress with SCC |
@@ -136,7 +136,7 @@ For a VNet-injected workspace this makes egress design **mandatory**. New worksp
 - **Same-size subnets are a recommendation, not a rule.** The docs say "we recommend the size of the subnets match." The lesson's requirements table reads like a hard requirement.
 - **Private Link breakage is narrower in the docs.** The update-workspaces page says the old back-end Private Link connection breaks *after migrating to a new VNet*. The lesson (and my [S1 1.3](S1-workspace-administration.md#13-deploying-workspaces) note) says it more broadly. "Within fifteen minutes" is "most changes," not a guarantee.
 - **Network update status conflict:** the [March 2026 release notes](https://learn.microsoft.com/en-us/azure/databricks/release-notes/product/2026/march) say "Update workspace network configuration to VNet injection is now GA" (March 2, 2026). The lesson, and the VNet injection page (updated 2026-11-02), still say Public Preview. Treat it as GA but recheck.
-- **Not in the current docs:** the 10.139.0.0/16 managed VNet default (S1 1.1 has the same claim from the course) and the `tunnel.{region}.azuredatabricks.net` relay hostname. Both are probably right but I couldn't confirm them on the cited pages.
+- **Not in the current docs:** the 10.139.0.0/16 managed VNet default (S1 1.1 has the same claim from the course). The SCC page gives no relay hostname, but the IP addresses and domains page lists one or two per region (see 3.2).
 - **Firewall UDR as SCC egress:** the SCC page lists only a NAT gateway (and "don't use an egress load balancer"). The firewall option comes from the egress architecture docs, which 3.2 covers.
 - **Default outbound access wording:** the docs say *subnets in new VNets* get `defaultOutboundAccess = false` for API versions released after March 31, 2026. Same meaning as the lesson.
 - **Dates still open:** managed VNet deprecation for new classic workspaces and mandatory SCC are both announced with **no date** yet (What's coming, updated 2026-11-25). Recheck before the exam.
@@ -170,4 +170,139 @@ For a VNet-injected workspace this makes egress design **mandatory**. New worksp
 
 ---
 
-<!-- Next: 3.2 Egress Control with UDRs and Firewalls -->
+## 3.2 Egress Control with UDRs and Firewalls
+
+Lecture, 12 min. Theme: *deciding what your clusters may talk to.*
+
+Objectives: route classic egress through hub inspection with the correct exceptions; handle DNS, the legacy metastore, and on-prem paths.
+
+A NAT gateway alone (3.1 D) lets clusters reach **anything**. Regulated estates put Azure Firewall in a hub, keep Databricks control plane traffic on a bypass, and bring on-prem systems in over ExpressRoute.
+
+### A. Hub-and-spoke inspection ⚠️
+
+- Each workspace is **VNet-injected into a spoke**. A UDR sends everything not bound for Azure Databricks services to **Azure Firewall** (or an NVA) in the **hub**. The firewall applies **FQDN allow-lists** before traffic reaches the internet.
+
+```mermaid
+flowchart LR
+    subgraph P["Spoke VNet: prod workspace"]
+        H["Host subnet"]
+        C["Container subnet"]
+        RT["Route table<br/>0.0.0.0/0 to firewall<br/>service tags to Internet"]
+    end
+    S["Spoke VNet: staging workspace<br/>host + container subnets"]
+    subgraph HUB["Hub VNet"]
+        FW["Azure Firewall<br/>app rules: FQDN allow-list<br/>network rules: metastore, Event Hubs"]
+        GW["ExpressRoute / VPN gateway"]
+    end
+    H --- RT
+    C --- RT
+    RT -- "0.0.0.0/0" --> FW
+    S --> FW
+    S --> GW
+    FW --> NET["Internet"]
+    GW --> ONP["On-premises"]
+    RT -- "AzureDatabricks, Storage, EventHub tags" --> CP["Azure Databricks control plane<br/>SCC relay, artifact storage"]
+```
+
+More details (expandable in the lesson):
+
+- **One route table, both subnets.** Associate the same route table with the host and container subnets. You need a route for every type of outbound connection.
+- **Bypass with service tags.** Databricks recommends routing the `AzureDatabricks`, `Storage`, and `EventHub` tags **straight to next hop Internet**. Control plane, artifact, and telemetry traffic then never queues behind the firewall and never breaks when IPs change.
+- **Everything else through the firewall:** `0.0.0.0/0` with next hop **Virtual appliance** and the firewall's **private IP**. Allow public package repositories there if clusters install libraries.
+- **Peering:** spoke-to-hub peering with **gateway transit** lets clusters reach on-prem over ExpressRoute or VPN without touching the internet path.
+
+### B. The UDR contract ⚠️
+
+The documented route table for a VNet-injected workspace, using service tags (recommended):
+
+| Address prefix | Next hop | Notes |
+|---|---|---|
+| `AzureDatabricks` | Internet | Control plane, SCC relay, web app IPs. **Not required when back-end Private Link is enabled.** |
+| `Storage` (regional, e.g. `Storage.AustraliaEast`) | Internet | Artifact, log, system tables, and workspace storage |
+| `EventHub` (regional) | Internet | Telemetry on port **9093** |
+| `AzureActiveDirectory` (Entra ID tag) | Internet | **Optional:** Entra sign-in and Graph |
+| `0.0.0.0/0` | **Virtual appliance** | Firewall private IP: everything else |
+
+> **Secondary-region storage.** Some artifact endpoints live in a paired region: West US uses West US 2, West Europe uses North Europe, **Australia East uses Australia Southeast**, Japan East uses Japan West. If you scope the Storage tag by region, **add the secondary region too**, e.g. both `Storage.AustraliaEast` and `Storage.AustraliaSoutheast`.
+
+**If your organization forbids service tags:** use the per-region IP routes from the *IP addresses and domains* page:
+- SCC relay IP (or the control plane NAT IP when SCC is off), web app IP, metastore IP
+- Artifact and log Blob storage IPs, workspace storage Blob and ADLS endpoint IPs
+- The Event Hubs IP
+
+Each route uses next hop Internet. **These IPs change over time**, which is why service tags are preferred. With **Private Link** enabled, only the **metastore, artifact, log, and Event Hubs** routes remain.
+
+Reminder from 3.1 D: on a **private subnet** (new VNet API after March 31, 2026), the next-hop-Internet bypass routes need a NAT gateway, or the traffic has to go through the firewall instead.
+
+### C. Firewall rules, DNS, and the legacy metastore ⚠️
+
+| Application rules (FQDN) | Network rules | DNS |
+|---|---|---|
+| **Prefer names over IPs**: control plane addresses churn, hostnames don't | Regional artifact, log, and system tables storage on **443** (Australia East: `dbartifactsprodauste` and its `arprodaustea1`–`arprodaustea15` siblings, `dblogprodausteast` (Blob), `ucstprdauste` (dfs)) | Custom DNS servers are supported in injected VNets |
+| HTTPS and WebSocket to `*.azuredatabricks.net`, or per workspace `adb-{workspace-id}.{n}.azuredatabricks.net` and `adb-dp-{workspace-id}.{n}.azuredatabricks.net` | Event Hubs `prod-australiaeast-observabilityeventhubs.servicebus.windows.net` on **9093** | Forward the names you don't own to the Azure resolver **`168.63.129.16`** |
+| UI asset CDNs: `ui-assets.azuredatabricks.net`, `databricks-ui-assets-v2-gsd4bmhzapcyenec.b02.azurefd.net`, `*.cloud.databricksusercontent.com` | Legacy Hive metastore `consolidated-australiaeast-prod-metastore.mysql.database.azure.com` (and its `-addl-1` twin) on **3306** | For Private Link, conditionally forward `*.azuredatabricks.net`, `*.privatelink.azuredatabricks.net`, and `*.databricksapps.com` |
+| SCC relay `tunnel.{region}.azuredatabricks.net` on 443. Where the region list shows **two relay names, allow both**. | A **service endpoint policy** with the `/services/Azure/Databricks` alias replaces the storage rules for Databricks-managed accounts (workspaces created **on or after July 14, 2025**) | A linked private DNS zone is consulted only through 168.63.129.16, so link the zone and forward to it |
+| | | **Windows DNS forwarders** need a forwarding timeout **above 4 seconds** so Azure recursive DNS can complete |
+
+> **Port 3306 is a legacy Hive metastore requirement.** The `Sql` NSG rule and the 3306 firewall exception exist for the workspace-level legacy Hive metastore. Databricks is **removing that NSG requirement for newly created workspaces**. Follow the current UDR requirements and the NSG rules provisioned for *your* workspace. **Using Unity Catalog alone isn't a documented reason to remove 3306.**
+
+> **On-premises paths.** Put an ExpressRoute or VPN gateway in a transit/hub VNet. Peer the workspace VNet with **Use remote gateways** (Allow gateway transit on the hub side). Enable **BGP route propagation** on the Databricks route table. Clusters then reach internal databases privately, and the firewall route still governs the internet.
+
+### D. The layered exfiltration defense ⚠️
+
+Databricks publishes a *data exfiltration protection* reference architecture for Azure. Each layer closes a path the others can't:
+
+| Layer | Defeats |
+|---|---|
+| **0: Don't use DBFS root for data** | A whole class of accidents. Application data belongs in **UC volumes and external locations**, not the workspace storage account. |
+| **1: SCC + VNet injection** | Inbound attack surface. No public IPs, no open ports, the relay does the talking. |
+| **2: Firewall FQDN rules** | Bulk exfiltration to arbitrary internet hosts, and unvetted package sources |
+| **3: Private endpoints to data services** | Private access to the configured resources. But a **broad Storage service-tag bypass still allows traffic to other storage accounts**, so add destination controls such as **service endpoint policies** where supported. |
+| **4: Unity Catalog + audit** | Credential misuse inside allowed paths. Grants limit reach, and `system.access.audit` records it. |
+| **5: Serverless network policies + NCC** | The same threats for **serverless**, where UDRs and NSGs don't apply (3.4) |
+
+### Key takeaways
+
+- Hub-and-spoke: `0.0.0.0/0` to the firewall, with the AzureDatabricks, Storage, and EventHub service tags going straight to next hop Internet.
+- Scope Storage by region and remember the paired secondary region (Australia East needs Australia Southeast).
+- Filter by FQDN in application rules: control plane IPs change, names don't.
+- Keep the documented 3306 requirements for your actual workspace. A future change for new workspaces isn't a migration instruction.
+- Custom DNS must forward to 168.63.129.16. ExpressRoute or VPN arrives through a peered gateway with route propagation.
+
+### Course vs docs
+
+- **Matches the docs** (UDR page updated 2026-09-11, firewall rules 2026-10-28): the service-tag route table, one route table on both subnets, the secondary-region Storage tag rule, the IP-route fallback list, and the routes that remain with Private Link. Also the UI CDN domains, `adb-` / `adb-dp-` names, Event Hubs 9093, the 168.63.129.16 forwarder, the 4-second Windows timeout, and Use remote gateways plus BGP propagation.
+- **3306 messaging is mixed in the docs.** The VNet injection page says Databricks is removing the 3306 requirement for new workspaces. The UDR page still says "you must also open port 3306" for the legacy metastore. The lesson's advice (follow what your workspace actually provisions) is the safe reading.
+- **Relay hostname pattern isn't universal.** The IP addresses and domains page lists relays per region, sometimes two. Sovereign clouds use other domains (`databricks.azure.cn`, `databricks.azure.us`), and some names don't follow `tunnel.{region}`. Copy names from the table, don't build them.
+- **The 0.0.0.0/0 → virtual appliance route** is on the on-prem networking page, not the UDR page.
+- **Not found on the cited pages:** the four region pairs (the docs only give Japan East/West as the example), the `/services/Azure/Databricks` service endpoint policy alias and its July 14, 2025 date, and the `*.databricksapps.com` conditional forwarder. They may be on pages the lesson doesn't cite (custom DNS, service endpoint policies). Recheck before relying on them.
+- **The exfiltration protection blog** is a Databricks blog post, not versioned docs, and I couldn't open it. Treat the layer list as the course's framing.
+- **DBFS root as "layer 0"** matches the general guidance that DBFS root and mounts are legacy and data belongs in UC volumes and external locations.
+
+### Official references (from the lesson, checked 2026-10-27)
+
+- [User-defined route settings](https://learn.microsoft.com/en-us/azure/databricks/security/network/classic/udr)
+- [Connect to on-premises networks](https://learn.microsoft.com/en-us/azure/databricks/security/network/classic/on-prem-network)
+- [IP addresses and domains by region](https://learn.microsoft.com/en-us/azure/databricks/resources/ip-domain-region)
+- [Firewall rules](https://learn.microsoft.com/en-us/azure/databricks/resources/firewall-rules)
+- [Azure service tags overview](https://learn.microsoft.com/en-us/azure/virtual-network/service-tags-overview)
+- [Name resolution for VMs and role instances](https://learn.microsoft.com/en-us/azure/virtual-network/virtual-networks-name-resolution-for-vms-and-role-instances)
+- [Data exfiltration protection with Azure Databricks (blog)](https://www.databricks.com/blog/data-exfiltration-protection-with-azure-databricks)
+- [Deploy in your VNet (VNet injection)](https://learn.microsoft.com/en-us/azure/databricks/security/network/classic/vnet-inject)
+- [What's coming](https://learn.microsoft.com/en-us/azure/databricks/release-notes/whats-coming)
+
+### ⚡ Quick review
+
+- [ ] Draw the hub-and-spoke: which traffic goes to the firewall, which bypasses it?
+- [ ] The 4 required or optional service-tag routes and their next hop. Which one drops with back-end Private Link?
+- [ ] Why does Australia East need two Storage tags?
+- [ ] No service tags allowed: which IP routes do you need, and why is it fragile?
+- [ ] Why FQDN application rules rather than IP network rules?
+- [ ] What's port 3306 for, and can you remove it because you use Unity Catalog?
+- [ ] Custom DNS: forwarder IP, Private Link conditional forwarders, Windows timeout
+- [ ] On-prem: which peering setting and which route table setting?
+- [ ] The exfiltration layers: what does each one defeat? Why doesn't a private endpoint alone stop exfiltration to another storage account?
+
+---
+
+<!-- Next: 3.3 Azure Private Link -->
