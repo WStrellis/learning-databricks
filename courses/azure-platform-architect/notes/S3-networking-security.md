@@ -808,24 +808,23 @@ The Azure Policy column repeats [S2 2.6](S2-cloud-integrations.md#26-monitoring-
 - IP access lists: Premium, 1,000 IP or CIDR values, block then allow. They only see public IPs and are skipped when public network access is disabled.
 - Context-based ingress control is the recommended single policy engine. Denials land in `system.access.inbound_network`.
 - The add-on bundles CSP, ESM, and ACU. CSP standards on Azure include HIPAA, HITRUST, IRAP, PCI-DSS, and six more, with no FedRAMP.
-- CSP has been required for HIPAA, HITRUST, and IRAP data since September 1, 2026. VNet encryption on CSP workspaces is being enforced (lesson: February 1, 2027).
+- CSP has been required for HIPAA, HITRUST, and IRAP data since September 1, 2026. VNet encryption on CSP workspaces is enforced from June 1, 2027 (the docs date. The lesson says February 1, 2027).
 - Enabling CSP is permanent. Set the account-level defaults and gather evidence from system tables, Azure logs, and Key Vault.
 - CSP is one control. Pair it with row filters, column masks, governed tags and ABAC, and the exfiltration controls from the Azure security best practices paper. The Trust Center compliance page holds the attestations.
 
 ### Course vs docs
 
-- **VNet encryption date conflict.** The lesson says VNet encryption becomes mandatory on CSP workspaces on **February 1, 2027**. The CSP page (updated 2026-10-19) says **"Starting June 1, 2027"**. Use the docs date and recheck.
-- **Partner-powered AI default.** The lesson says it's off by default under CSP. The CSP page says the **Partner-powered AI features setting is enabled by default**, and that some features (Genie Code) are limited or unavailable when it's off. It doesn't name Genie Agents or Genie One. Recheck before relying on either.
+- **VNet encryption date: the lesson is wrong (rechecked 2026-11-30).** The lesson says **February 1, 2027**. Every docs page that gives a date says **June 1, 2027**: the add-on page (updated 2026-11-11, "Starting June 1, 2027, Azure Databricks also requires Azure Virtual Network encryption") and What's coming (updated 2026-11-25). No Feb 1, 2027 date appears anywhere. **Use June 1, 2027.**
+- **Partner-powered AI default under CSP: the docs contradict each other (rechecked).** The partner-powered AI page (updated early Nov 2026) says it's **enabled by default for workspaces without CSP** and **"For CSP workspaces, this setting is disabled by default"**. That matches the lesson. The add-on page (updated 2026-11-11) says the opposite: on CSP workspaces the setting "is enabled by default". Two out of three sources (the lesson and the dedicated feature page) say **off by default on CSP**. Go with that, but expect it to be cleaned up.
 - **VM types:** the docs require VM types that support VNet encryption (GPU VMs too, though not enforced). The lesson's "CPU VM types only" is narrower than the docs.
 - **ESM vulnerability scan reports** are **emailed to workspace admins**, per the docs. File integrity and antivirus findings go to the audit log system table.
 - **Context-based ingress:** the docs list identity, source, and **access type** (not "endpoint"). Unavailable in West India and in Azure China regions other than China North 3. Azure Government isn't mentioned.
-- **Not found on the cited pages:**
-  - the 1,000-value limit and lockout rejection for IP access lists
-  - the 10% list-price figure (the docs say "usage-based upcharge")
-  - the September 1, 2026 date (the docs simply say CSP is required for the listed standards)
-  - the `csp-enablement-account` / `esm-enablement-account` setting names
-  - "deleting a workspace removes audit events older than 14 days"
-  These may be on other pages, so recheck.
+- **Rechecked on other pages (2026-11-30):**
+  - **1,000 IP/CIDR values: partly confirmed.** The IP access list overview gives the 1,000 limit for the **account console** (all allow and block lists combined) and confirms block lists are checked first. The workspace page gives no number. The lockout-rejection rule wasn't found.
+  - **September 1, 2026: confirmed.** What's coming and the September 2026 release notes say HIPAA, HITRUST, and IRAP require CSP from that date. "Required for every listed standard" is the CSP page's wording ("required to use Azure Databricks to process data regulated under:" the list).
+  - **`csp-enablement-account` / `esm-enablement-account`: confirmed** in the account settings CLI reference. Both are **disabled by default** for new workspaces.
+  - **14-day audit deletion: confirmed.** The audit log system table page says that after a workspace is deleted, Databricks removes that workspace's audit events older than 14 days.
+  - **10% of list price: still unverified.** It's not on Learn ("usage-based upcharge"), and I couldn't open the Azure pricing page.
 - **Now confirmed from 3.3:** with public access disabled, IP access lists **aren't evaluated** (workspace IP access list page). I've updated the 3.3 note.
 
 ### Official references (from the lesson, checked 2026-10-27)
@@ -856,7 +855,7 @@ The Azure Policy column repeats [S2 2.6](S2-cloud-integrations.md#26-monitoring-
 - [ ] What happens to IP access lists when public network access is Disabled? When it's Enabled and traffic arrives over Private Link?
 - [ ] Context-based ingress: dimensions, how it combines with IP access lists, where denials land
 - [ ] The three features of the add-on. What starts the charge? Roughly how much?
-- [ ] What does CSP change on compute (image, TLS, VM types)? Which date makes VNet encryption mandatory?
+- [ ] What does CSP change on compute (image, TLS, VM types)? Which date makes VNet encryption mandatory (docs vs lesson)?
 - [ ] Name 5 CSP standards on Azure. Is FedRAMP one?
 - [ ] HIPAA on Azure Databricks: what besides CSP?
 - [ ] ESM: what it adds, where findings go, what it can't run with
