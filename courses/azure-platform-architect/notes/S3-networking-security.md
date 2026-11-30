@@ -307,4 +307,142 @@ Databricks publishes a *data exfiltration protection* reference architecture for
 
 ---
 
-<!-- Next: 3.3 Azure Private Link -->
+## 3.3 Azure Private Link
+
+Lecture, 12 min. Theme: *taking the internet out of the conversation.*
+
+Objectives: implement front-end and back-end Private Link; choose the deployment shape (dedicated web auth workspace vs existing workspace).
+
+Private Link removes the internet from the Databricks conversation:
+- **Back-end**: clusters reach the control plane through a private endpoint in the **workspace VNet**.
+- **Front-end**: users reach the workspace through a private endpoint in a **transit (hub) VNet**.
+
+### A. Requirements and sub-resources ⚠️
+
+> **Entry requirements:** **Premium plan + VNet injection + secure cluster connectivity** for front-end, back-end, and complete private isolation. Only **serverless-only** private connectivity (NCC private endpoints, 3.4) needs Premium alone.
+
+```mermaid
+flowchart LR
+    subgraph CORP["Corporate network"]
+        U["Users"]
+    end
+    subgraph HUB["Transit (hub) VNet"]
+        FE["Front-end private endpoint<br/>databricks_ui_api"]
+        BA["Browser auth endpoint<br/>browser_authentication"]
+    end
+    subgraph WS["Workspace VNet (injected)"]
+        CL["Clusters"]
+        BE["Back-end private endpoint<br/>databricks_ui_api, dedicated subnet"]
+    end
+    CP["Azure Databricks control plane<br/>regional Private Link service"]
+    U --> FE
+    U -. "SSO callback" .-> BA
+    CL --> BE
+    FE --> CP
+    BA --> CP
+    BE --> CP
+```
+
+| Sub-resource (group ID) | Purpose | Status |
+|---|---|---|
+| **`databricks_ui_api`** | The primary endpoint: REST API and UI traffic, for **both front-end** (users → workspace) **and back-end** (clusters → control plane) | GA |
+| **`browser_authentication`** | Makes SSO web login work over the private path. **One per region and private DNS zone.** | GA |
+| **`general_access`** | Account console and account-level services, custom account URLs. One endpoint can serve workspaces in several regions. Registered in the account console. | **Beta** (account-level). Custom URLs are Public Preview. |
+| **`service_direct`** | Performance-intensive services such as **Zerobus Ingest** and **Lakebase Autoscaling** | Public Preview |
+
+### B. Choosing the deployment shape ⚠️
+
+The `browser_authentication` endpoint is **shared by every workspace in a region**, which forces one decision: where does it live?
+
+| Dedicated private web auth workspace | Host the endpoint on an existing workspace |
+|---|---|
+| **Production best practice** (older material: the *standard* deployment) | **Alternative configuration** (older material: the *simplified* deployment) |
+| One tiny workspace per region whose only job is to host `browser_authentication` | Simpler: the endpoint sits on a workspace you already have |
+| SCC on, VNet injection, public network access **Disabled**, NSG rules **`NoAzureDatabricksRules`** | Fine for non-production, or when you're sure there will only ever be **one workspace in the region** |
+| Name it clearly (e.g. `WEB_AUTH_DO_NOT_DELETE_australiaeast`) and add a **Delete lock** | **Delete that workspace and web login fails for every other workspace in the region** |
+| Run **no workloads** and add **no other private endpoints** to it | |
+
+**Subnet sizing guidance:**
+- Transit VNet private endpoint subnet: **/26 to /25**
+- Web auth workspace subnets: **/28 or /27**
+- Workspace VNet private endpoint subnet (back-end): **/27**
+- The network must follow the Microsoft **hub-spoke** pattern: endpoints in the hub, workspaces in spokes.
+
+### C. Back-end, front-end, and locking public access ⚠️
+
+| Scenario | Workspace public network access | Required NSG rules | Private endpoints |
+|---|---|---|---|
+| Front-end only | Enabled | `AllRules` | `databricks_ui_api` (front-end), `browser_authentication`, `general_access` for account-level access |
+| Back-end only | Enabled | **`NoAzureDatabricksRules`** | `databricks_ui_api` in the workspace VNet |
+| Serverless only | No change | N/A | NCC private endpoint rules (3.4) |
+| **Complete private isolation** | **Disabled** | **`NoAzureDatabricksRules`** | All of the above |
+
+More details (expandable in the lesson):
+
+- **Back-end:**
+  - Create the `databricks_ui_api` endpoint in a **dedicated subnet** of the workspace VNet.
+  - Set `requiredNsgRules` to **`NoAzureDatabricksRules`**. On an existing workspace, stop all compute first. The change can take over 15 minutes.
+  - Don't deploy the managed NAT gateway.
+  - **One set of back-end endpoints can serve every workspace in that VNet and region.**
+- **Front-end:** users reach the workspace through the endpoint in the transit VNet over ExpressRoute or VPN. Two models:
+  - **No public access** (`publicNetworkAccess = Disabled`)
+  - **Hybrid access**: Private Link plus public access filtered by IP access lists and context-based ingress policies
+- **Interplay with IP access lists:** with public access Enabled, IP access lists are evaluated on **public requests only**. Private Link traffic carries private IPs and can't be blocked by them. With public access Disabled, all public ingress is blocked and the lists aren't evaluated.
+- **Serverless compute doesn't use your back-end endpoints.** Its private connectivity is the NCC mechanism (3.4).
+- **Private endpoint subnet NSG:** if network policies are enabled on that subnet, its NSG must allow inbound **443, 6666, 3306, and 8443-8451**.
+
+Why `NoAzureDatabricksRules` for back-end: with the private endpoint carrying cluster → control plane traffic, the auto-managed outbound rules to the `AzureDatabricks` tag (3.1 C) aren't needed. That's the same reason the `AzureDatabricks` UDR drops out (3.2 B).
+
+> **The classic lockout.** Disable public network access **only after** the front-end endpoint and DNS are proven from the corporate network. When updating workspace networking, do it in **two steps**: keep public access on while you verify the private path, then disable it. Otherwise nobody can reach the UI to fix it.
+
+### D. DNS and troubleshooting ⚠️
+
+| The private DNS zone | Custom DNS | Failure signatures |
+|---|---|---|
+| Zone name **`privatelink.azuredatabricks.net`** | Conditional forwarders for `*.azuredatabricks.net`, `*.privatelink.azuredatabricks.net`, and `*.databricksapps.com` to Azure DNS at **168.63.129.16** | **Cluster terminates after 10–15 minutes** with *Control Plane Request Failure*: the back-end endpoint or DNS is wrong. The event log names the failed health check, e.g. `X_NHC_CONTROL_PLANE_HTTP_ERROR`. |
+| The browser auth record uses the documented `pl-auth` format. Check it and the workspace FQDN against the deployed endpoints' DNS configuration. | Manual A records need the **workspace URL**, the regional **browser auth record** in the private zone, and any custom account URL | **The name resolves, but to a public IP**: the zone isn't linked where the query is answered, or the record is missing, so Azure DNS fell back to public recursion |
+| Regional browser auth DNS must resolve to the deployed `browser_authentication` endpoint for private UI login | Some regions have **several control plane instances** for SSO and need several records | **Browser login loops or fails only on the private path**: missing `browser_authentication` endpoint or `pl-auth` record |
+| **Link the zone to the VNet where Azure DNS answers the query.** Compute in the workspace VNet must resolve the workspace URL to the **back-end endpoint IP**, not a public one. | Test with **`nslookup`** from a cluster, or from a VM in the VNet when clusters can't start. The answer must be the private endpoint IP. | **Works from the office, fails from the branch**: the branch resolver isn't forwarding the private zone |
+
+### Key takeaways
+
+- Private Link needs Premium, VNet injection, and SCC for anything touching the classic compute plane.
+- Four sub-resources: `databricks_ui_api` (front-end and back-end), `browser_authentication`, `general_access`, `service_direct`.
+- Production best practice: a dedicated private web auth workspace per region hosts `browser_authentication`. Hosting it on an existing workspace is the non-production alternative.
+- Back-end requires `requiredNsgRules = NoAzureDatabricksRules`. Complete isolation adds `publicNetworkAccess = Disabled`.
+- Verify the workspace and regional browser auth DNS against the actual endpoint DNS configuration.
+
+### Course vs docs
+
+- **Matches the docs** (Private Link pages updated Oct to Nov 2026): the prerequisites (Premium-only for serverless), the scenario table, dedicated web auth workspace settings and naming, the Delete lock, "web login fails for all other workspaces" if it's deleted, all subnet sizes, the hub-spoke requirement, one back-end endpoint set per VNet and region, the PE subnet NSG ports (only if network policies are on), `*.databricksapps.com`, the 10–15 minute *Control Plane Request Failure*, and "keep public access on while testing DNS".
+- **"Standard" and "simplified" are gone from the docs.** They now say *dedicated private web auth workspace* and *alternative configuration*. Expect older exam material to use the old names.
+- **`general_access` is Beta** for both workspace and account-level private access, per the docs. The lesson's "workspace access needs a preview toggle" isn't stated. Custom URLs are Public Preview.
+- **The `pl-auth` record format is inconsistent in the docs.** One page says `pl-auth.<region>`, another says `<region>.pl-auth` (e.g. `westus.pl-auth`). The lesson's advice applies: check the record against the deployed endpoint's DNS configuration, don't type it from memory.
+- **Not found on the cited pages:** the `X_NHC_CONTROL_PLANE_HTTP_ERROR` event code, the GA labels for `databricks_ui_api` and `browser_authentication` (no status shown, which usually means GA), and the claim that IP access lists aren't evaluated when public access is Disabled.
+- **NAT gateway:** the docs say to set "Deploy with NAT Gateway" to **No** for a new back-end workspace, which matches the lesson's "don't deploy the managed NAT gateway".
+- Consistent with [S1 1.2](S1-workspace-administration.md#12-workspace-types-and-tiers): serverless workspaces support front-end Private Link but not back-end (they have no classic compute plane).
+
+### Official references (from the lesson, checked 2026-10-27)
+
+- [Private Link concepts](https://learn.microsoft.com/en-us/azure/databricks/security/network/concepts/privatelink-concepts)
+- [Configure classic (back-end) Private Link](https://learn.microsoft.com/en-us/azure/databricks/security/network/classic/private-link-standard)
+- [Configure front-end private connectivity](https://learn.microsoft.com/en-us/azure/databricks/security/network/front-end/front-end-private-connect)
+- [Front-end private connectivity for the account](https://learn.microsoft.com/en-us/azure/databricks/security/network/front-end/front-end-private-connect-account)
+
+### ⚡ Quick review
+
+- [ ] Which three prerequisites does classic Private Link need? Which scenario needs only Premium?
+- [ ] Name the 4 sub-resources and what each is for. Which one serves both front-end and back-end?
+- [ ] Why does `browser_authentication` force a design decision? Describe the dedicated web auth workspace.
+- [ ] What happens if the workspace hosting `browser_authentication` is deleted?
+- [ ] Subnet sizes: transit PE subnet, web auth workspace subnets, back-end PE subnet
+- [ ] Fill in the scenario table: public access and `requiredNsgRules` for front-end only, back-end only, complete isolation
+- [ ] How do IP access lists interact with Private Link traffic?
+- [ ] How do you avoid the classic lockout?
+- [ ] Private DNS zone name, and the 3 custom DNS conditional forwarders
+- [ ] Symptom → cause: cluster dies after 10–15 min; name resolves to a public IP; login loops only on the private path; works in office but not branch
+
+---
+
+<!-- Next: 3.4 Serverless Networking with NCCs -->
+
