@@ -4,6 +4,49 @@ Course: [Azure Databricks Platform Architect](https://customer-academy.databrick
 
 Overlap with S1: tenant binding, the first account admin, and the account console Security page are in [S1 1.4 Account Administration on Azure](S1-workspace-administration.md#14-account-administration-on-azure). The Entra application ID first came up in [S1 1.1](S1-workspace-administration.md#11-azure-databricks-service-architecture). The notes below cover what this section adds.
 
+<!-- index:start -->
+**Contents**
+
+- [2.1 Microsoft Entra ID Native Integration](#21-microsoft-entra-id-native-integration)
+  - [A. No SSO to configure](#a-no-sso-to-configure-%EF%B8%8F)
+  - [B. Conditional Access and MFA inherit from the tenant](#b-conditional-access-and-mfa-inherit-from-the-tenant-%EF%B8%8F)
+  - [C. Guests and cross-tenant scenarios](#c-guests-and-cross-tenant-scenarios-%EF%B8%8F)
+  - [D. What stays configurable on the Databricks side](#d-what-stays-configurable-on-the-databricks-side)
+  - [Quick review](#-quick-review)
+- [2.2 Automatic Identity Management](#22-automatic-identity-management)
+  - [A. AIM is the default](#a-aim-is-the-default-%EF%B8%8F)
+  - [B. Provisioning behavior and sync cadence](#b-provisioning-behavior-and-sync-cadence-%EF%B8%8F)
+  - [C. SCIM: still supported, no longer the default](#c-scim-still-supported-no-longer-the-default)
+  - [D. Migrating and coexisting](#d-migrating-and-coexisting-%EF%B8%8F)
+  - [Quick review](#-quick-review-1)
+- [2.3 Service Principals, Managed Identities, and API Auth](#23-service-principals-managed-identities-and-api-auth)
+  - [A. Service principal types](#a-service-principal-types-%EF%B8%8F)
+  - [B. Managed identities: no secrets at all](#b-managed-identities-no-secrets-at-all-%EF%B8%8F)
+  - [C. Databricks OAuth, token federation, and unified auth](#c-databricks-oauth-token-federation-and-unified-auth-%EF%B8%8F)
+  - [D. Personal access tokens, discouraged](#d-personal-access-tokens-discouraged-%EF%B8%8F)
+  - [Quick review](#-quick-review-2)
+- [2.4 Storage and Key Vault Integration](#24-storage-and-key-vault-integration)
+  - [A. Access connector patterns](#a-access-connector-patterns-%EF%B8%8F)
+  - [B. Through the storage firewall](#b-through-the-storage-firewall-%EF%B8%8F)
+  - [C. Key Vault-backed secret scopes](#c-key-vault-backed-secret-scopes-%EF%B8%8F)
+  - [D. Passthrough is gone, service credentials are here](#d-passthrough-is-gone-service-credentials-are-here-%EF%B8%8F)
+  - [Quick review](#-quick-review-3)
+- [2.5 Integrating Azure Services](#25-integrating-azure-services)
+  - [A. Azure Data Factory](#a-azure-data-factory-%EF%B8%8F)
+  - [B. Azure DevOps: Git folders and pipelines](#b-azure-devops-git-folders-and-pipelines-%EF%B8%8F)
+  - [C. Power BI](#c-power-bi-%EF%B8%8F)
+  - [D. Purview, Azure OpenAI, and the rest](#d-purview-azure-openai-and-the-rest)
+  - [Quick review](#-quick-review-4)
+- [2.6 Monitoring, Policy, and Cost Integrations](#26-monitoring-policy-and-cost-integrations)
+  - [A. Diagnostic settings and the audit system table](#a-diagnostic-settings-and-the-audit-system-table-%EF%B8%8F)
+  - [B. Sentinel and SIEM patterns](#b-sentinel-and-siem-patterns)
+  - [C. Azure Policy built-ins for Azure Databricks](#c-azure-policy-built-ins-for-azure-databricks-%EF%B8%8F)
+  - [D. Defender, the security baseline, and cost visibility](#d-defender-the-security-baseline-and-cost-visibility)
+  - [Quick review](#-quick-review-5)
+
+Sections: [S1 Workspace administration](S1-workspace-administration.md) · **S2 Cloud integrations** · [S3 Networking and security](S3-networking-security.md) · [Vocabulary](../vocabulary.md)
+<!-- index:end -->
+
 ---
 
 ## 2.1 Microsoft Entra ID Native Integration

@@ -108,5 +108,5 @@ Score: **6/7**. Placeholder-only format instructions.
 
 ### Weak spots
 
-- **Sentinel data lake federation limits (Q6).** Picked "federation can write back to UC tables" (D) instead of "needs a publicly reachable workspace, no private endpoints" (B). Federation to UC is **read-only**. The other limits: **publicly reachable workspace (no private endpoints)**, **classic (hybrid) workspaces only**, **max 100 connector instances per tenant**, and an **Entra SP with Data Reader + External Use Schema**, external data access on the metastore, secret in Key Vault. Re-test in the next quiz.
+- **Sentinel data lake federation limits (Q6).** Picked "federation can write back to UC tables" (D) instead of "needs a publicly reachable workspace, no private endpoints" (B). Federation to UC is **read-only**. The other limits: **publicly reachable workspace (no private endpoints)**, **classic (hybrid) workspaces only**, **max 100 connector instances per tenant**, and an **Entra SP with Data Reader + External Use Schema**, external data access on the metastore, secret in Key Vault. Re-test in the next quiz. **Fixed** in the 3.1 quiz (2026-11-29, see S3-quiz-log.md).
 - **Managed RG deny assignment: confirmed** (Q7, a third correct answer after the earlier misses).

@@ -4,6 +4,49 @@ Course: [Azure Databricks Platform Architect](https://customer-academy.databrick
 
 Overlap with DP-750: the basics of workspaces, tiers, and control vs compute plane are in [LP1-M1 Explore Azure Databricks](../../dp-750/notes/LP1-M1-explore-azure-databricks.md). The notes below cover what this course adds or puts differently.
 
+<!-- index:start -->
+**Contents**
+
+- [1.1 Azure Databricks Service Architecture](#11-azure-databricks-service-architecture)
+  - [A. A first-party Azure service](#a-a-first-party-azure-service-%EF%B8%8F)
+  - [B. The managed resource group](#b-the-managed-resource-group-%EF%B8%8F)
+  - [C. Workspace URL anatomy and the account console](#c-workspace-url-anatomy-and-the-account-console)
+  - [D. Ways into the platform](#d-ways-into-the-platform)
+  - [Quick review](#-quick-review)
+- [1.2 Workspace Types and Tiers](#12-workspace-types-and-tiers)
+  - [A. Workspace types](#a-workspace-types-%EF%B8%8F)
+  - [B. What isn't created for a serverless workspace](#b-what-isnt-created-for-a-serverless-workspace-%EF%B8%8F)
+  - [C. Premium is the only tier](#c-premium-is-the-only-tier-%EF%B8%8F)
+  - [D. Serverless vs classic side by side](#d-serverless-vs-classic-side-by-side)
+  - [Quick review](#-quick-review-1)
+- [1.3 Deploying Workspaces](#13-deploying-workspaces)
+  - [A. Prerequisites](#a-prerequisites-%EF%B8%8F)
+  - [B. The workspace resource](#b-the-workspace-resource-%EF%B8%8F)
+  - [C. Portal, Bicep, and the IaC alternatives](#c-portal-bicep-and-the-iac-alternatives)
+  - [D. Creation-time decisions](#d-creation-time-decisions-%EF%B8%8F)
+  - [Quick review](#-quick-review-2)
+- [1.4 Account Administration on Azure](#14-account-administration-on-azure)
+  - [A. Account bootstrap by a Global Administrator](#a-account-bootstrap-by-a-global-administrator-%EF%B8%8F)
+  - [B. The account console](#b-the-account-console)
+  - [C. Platform limits](#c-platform-limits-%EF%B8%8F)
+  - [D. Where Azure quotas intersect](#d-where-azure-quotas-intersect)
+  - [Quick review](#-quick-review-3)
+- [1.5 Unity Catalog Setup on Azure](#15-unity-catalog-setup-on-azure)
+  - [A. The regional metastore](#a-the-regional-metastore-%EF%B8%8F)
+  - [B. The access connector](#b-the-access-connector-%EF%B8%8F)
+  - [C. External locations, overlap, and CORS](#c-external-locations-overlap-and-cors)
+  - [D. Default storage or your own ADLS](#d-default-storage-or-your-own-adls)
+  - [Quick review](#-quick-review-4)
+- [1.6 Operating Azure Databricks Estates](#16-operating-azure-databricks-estates)
+  - [A. Interpreting billing information](#a-interpreting-billing-information-%EF%B8%8F)
+  - [B. Tag propagation rules](#b-tag-propagation-rules-%EF%B8%8F)
+  - [C. Estate topology and landing zones](#c-estate-topology-and-landing-zones)
+  - [D. Disaster recovery](#d-disaster-recovery-%EF%B8%8F)
+  - [Quick review](#-quick-review-5)
+
+Sections: **S1 Workspace administration** · [S2 Cloud integrations](S2-cloud-integrations.md) · [S3 Networking and security](S3-networking-security.md) · [Vocabulary](../vocabulary.md)
+<!-- index:end -->
+
 ---
 
 ## 1.1 Azure Databricks Service Architecture
@@ -334,7 +377,7 @@ output workspaceId string = workspace.properties.workspaceId
 
 | Fixed for life | One-way or preview only | Changeable later |
 |---|---|---|
-| Region, workspace name, `computeMode` | **Managed VNet → VNet injection**: a **Public Preview** ARM update (API `2026-01-01`) with **every cluster stopped**. Terraform doesn't support it, an existing back-end Private Link connection breaks and must be rebuilt, and there's no documented way back. | Pricing tier (upgrade), public network access, required NSG rules |
+| Region, workspace name, `computeMode` | **Managed VNet → VNet injection**: an ARM update (API `2026-01-01`), Public Preview per the course but GA since March 2, 2026 per the release notes (see [S3 3.1](S3-networking-security.md#31-managed-vnet-vs-vnet-injection)), with **every cluster stopped**. Terraform doesn't support it, an existing back-end Private Link connection breaks and must be rebuilt, and there's no documented way back. | Pricing tier (upgrade), public network access, required NSG rules |
 | Managed RG name and workspace storage account name | **Secure cluster connectivity** can be turned on later (VNet injection required; the update can take more than 15 minutes). Turning it off is supported only as a temporary rollback. | Managed services and managed disk customer-managed keys |
 | **Double (infrastructure) encryption** | **Compliance security profile**: treat it as one-way (Section 3 covers the add-on) | Workspace storage firewall and its access connector, diagnostic settings, tags |
 | Managed VNet address prefix; injected subnet CIDR ranges | | NCC attachment, network policy, metastore assignment (account console) |

@@ -8,6 +8,10 @@ E-learning course, English, about 6 hours. 3 sections, 25 lessons. Ends with a s
 - Badge / certification page: https://www.databricks.com/learn/certification/databricks-on-azure
 - Docs: https://learn.microsoft.com/en-us/azure/databricks/
 
+## Vocabulary
+
+[vocabulary.md](vocabulary.md): course-wide glossary with links into the notes. Add new terms as each lesson is noted.
+
 ## Outline
 
 Read from the course syllabus on 2026-11-21. Lessons are SCORM modules unless marked otherwise.
@@ -56,8 +60,10 @@ Read from the course syllabus on 2026-11-21. Lessons are SCORM modules unless ma
 
 ## Progress
 
-- [ ] Intro
-- [ ] S1 Workspace Administration Fundamentals (notes done: 1.1–1.6)
-- [ ] S2 Cloud Integrations (notes done: 2.1–2.6)
-- [ ] S3 Networking and Security Fundamentals
-- [ ] Summary and course quiz (earns the badge)
+**Course completed 2026-11-30** (enrolled 2026-11-21, final score 91.75).
+
+- [x] Intro
+- [x] S1 Workspace Administration Fundamentals (notes done: 1.1–1.6)
+- [x] S2 Cloud Integrations (notes done: 2.1–2.6. 2.7 demo: Westley watches the video, no notes)
+- [x] S3 Networking and Security Fundamentals (notes done: 3.1–3.6. 3.7 demo: Westley watches the video, no notes)
+- [x] Summary and course quiz: **completed 2026-11-30, score 91.75**, 18h 48m total time in the Academy
