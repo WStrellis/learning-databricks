@@ -6,7 +6,7 @@ One project for several Databricks courses and certs. Each course has its own fo
 
 | Order | Folder | Course | Status |
 |---|---|---|---|
-| 1 | `courses/azure-platform-architect/` | Databricks Academy: Azure Databricks Platform Architect | Active |
+| 1 | `courses/azure-platform-architect/` | Databricks Academy: Azure Databricks Platform Architect | Completed 2026-11-30 (score 91.75) |
 | 2 | `courses/dp-750/` | Microsoft DP-750: Implementing Data Engineering Solutions Using Azure Databricks | Paused (LP1-M1 done) |
 
 Each course's `README.md` has its sources, outline/checklist, note naming, and progress. **Read the active course's README before starting work.** If the user doesn't say which course, assume the Active one.

@@ -60,8 +60,10 @@ Read from the course syllabus on 2026-11-21. Lessons are SCORM modules unless ma
 
 ## Progress
 
-- [ ] Intro
-- [ ] S1 Workspace Administration Fundamentals (notes done: 1.1–1.6)
-- [ ] S2 Cloud Integrations (notes done: 2.1–2.6. 2.7 demo: Westley watches the video, no notes)
-- [ ] S3 Networking and Security Fundamentals (notes done: 3.1–3.6. 3.7 demo: Westley watches the video, no notes)
-- [ ] Summary and course quiz (earns the badge)
+**Course completed 2026-11-30** (enrolled 2026-11-21, final score 91.75).
+
+- [x] Intro
+- [x] S1 Workspace Administration Fundamentals (notes done: 1.1–1.6)
+- [x] S2 Cloud Integrations (notes done: 2.1–2.6. 2.7 demo: Westley watches the video, no notes)
+- [x] S3 Networking and Security Fundamentals (notes done: 3.1–3.6. 3.7 demo: Westley watches the video, no notes)
+- [x] Summary and course quiz: **completed 2026-11-30, score 91.75**, 18h 48m total time in the Academy
