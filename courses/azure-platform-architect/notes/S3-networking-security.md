@@ -4,6 +4,49 @@ Course: [Azure Databricks Platform Architect](https://customer-academy.databrick
 
 Overlap with S1: the managed resource group, its deny assignment, and the auto-created NAT gateway are in [S1 1.1](S1-workspace-administration.md#11-azure-databricks-service-architecture). The workspace ARM parameters (`customVirtualNetworkId`, `enableNoPublicIp`, `vnetAddressPrefix`), the Networking tab, and what can change after creation are in [S1 1.3 Deploying Workspaces](S1-workspace-administration.md#13-deploying-workspaces). Storage firewall traversal and NCC private endpoints first came up in [S2 2.4](S2-cloud-integrations.md#24-storage-and-key-vault-integration). The notes below cover what this section adds.
 
+
+<!-- index:start -->
+**Contents**
+
+- [3.1 Managed VNet vs VNet Injection](#31-managed-vnet-vs-vnet-injection)
+  - [A. Network models: a creation-time decision](#a-network-models-a-creation-time-decision-)
+  - [B. VNet injection requirements and sizing](#b-vnet-injection-requirements-and-sizing-)
+  - [C. Secure cluster connectivity and the auto-managed NSG](#c-secure-cluster-connectivity-and-the-auto-managed-nsg-)
+  - [D. Explicit egress: default outbound access is gone](#d-explicit-egress-default-outbound-access-is-gone-)
+  - [Quick review](#-quick-review)
+- [3.2 Egress Control with UDRs and Firewalls](#32-egress-control-with-udrs-and-firewalls)
+  - [A. Hub-and-spoke inspection](#a-hub-and-spoke-inspection-)
+  - [B. The UDR contract](#b-the-udr-contract-)
+  - [C. Firewall rules, DNS, and the legacy metastore](#c-firewall-rules-dns-and-the-legacy-metastore-)
+  - [D. The layered exfiltration defense](#d-the-layered-exfiltration-defense-)
+  - [Quick review](#-quick-review-1)
+- [3.3 Azure Private Link](#33-azure-private-link)
+  - [A. Requirements and sub-resources](#a-requirements-and-sub-resources-)
+  - [B. Choosing the deployment shape](#b-choosing-the-deployment-shape-)
+  - [C. Back-end, front-end, and locking public access](#c-back-end-front-end-and-locking-public-access-)
+  - [D. DNS and troubleshooting](#d-dns-and-troubleshooting-)
+  - [Quick review](#-quick-review-2)
+- [3.4 Serverless Networking with NCCs](#34-serverless-networking-with-nccs)
+  - [A. Network connectivity configurations](#a-network-connectivity-configurations-)
+  - [B. Private endpoint rules](#b-private-endpoint-rules-)
+  - [C. The storage firewall migration](#c-the-storage-firewall-migration-)
+  - [D. Serverless egress network policies](#d-serverless-egress-network-policies-)
+  - [Quick review](#-quick-review-3)
+- [3.5 Customer-Managed Keys](#35-customer-managed-keys)
+  - [A. Key scopes and the Key Vault family](#a-key-scopes-and-the-key-vault-family-)
+  - [B. Wiring the Key Vault](#b-wiring-the-key-vault-)
+  - [C. Rotation and revocation](#c-rotation-and-revocation-)
+  - [Quick review](#-quick-review-4)
+- [3.6 Perimeter and Compliance](#36-perimeter-and-compliance)
+  - [A. IP access lists and public network access](#a-ip-access-lists-and-public-network-access-)
+  - [B. The Enhanced Security and Compliance add-on](#b-the-enhanced-security-and-compliance-add-on-)
+  - [C. Living with CSP](#c-living-with-csp-)
+  - [D. Evidence and Azure Policy](#d-evidence-and-azure-policy-)
+  - [Quick review](#-quick-review-5)
+
+Sections: [S1 Workspace administration](S1-workspace-administration.md) · [S2 Cloud integrations](S2-cloud-integrations.md) · **S3 Networking and security** · [Vocabulary](../vocabulary.md)
+<!-- index:end -->
+
 ---
 
 ## 3.1 Managed VNet vs VNet Injection
