@@ -59,3 +59,24 @@ Score: **5/7** (5/6 on 3.3, plus one 3.2 re-test). Placeholder-only format instr
 - **Firewall vs NSG for Databricks traffic: missed twice** (3.2 Q3, 3.3 Q7). Both times picked "outbound NSG rule to the AzureDatabricks tag". Mental model: an **NSG is a subnet-level allow/deny list**. It never makes the firewall allow anything. When `0.0.0.0/0` points at Azure Firewall, the **firewall** is the thing dropping traffic, so the fix has to be a **firewall rule**. Pick **application rules by FQDN** (`*.azuredatabricks.net`, `adb-…`, `adb-dp-…`) because names stay stable when IPs rotate. Alternatively, a UDR bypass with the `AzureDatabricks` service tag keeps that traffic off the firewall entirely. The outbound NSG rule to the AzureDatabricks tag already exists anyway, because Databricks manages it. Re-test next quiz with a fresh scenario.
 - **IP access lists vs Private Link (Q6 A).** IP access lists only evaluate **public** requests. Private Link traffic arrives with private IPs and **can't be blocked by IP access lists**. With public access Disabled, the lists aren't evaluated at all. Re-test.
 - Hub firewall doesn't cover serverless (from 3.2): still waiting for 3.4.
+
+## 3.4 Serverless Networking with NCCs (2026-11-30)
+
+Score: **5/7** (4/6 on 3.4, plus one 3.2/3.3 re-test). Placeholder-only format instructions.
+
+| # | Topic | Answer | Correct | Result |
+|---|---|---|---|---|
+| 1 | Limit serverless egress when classic uses a hub firewall → Restricted network policy (dry-run first) | D | B | ✗ |
+| 2 | NCC account-level regional, 50 workspaces; wait 10 min + restart (TWO) | CE | CE | ✓ |
+| 3 | Order: NCC + attach → PE rule → approve → ESTABLISHED, restart, test | BCAD | BCAD | ✓ |
+| 4 | Serverless 403 on subnet-ID allow-list → NSP Transition + `AzureDatabricksServerless` tag | D | D | ✓ |
+| 5 | Model serving build fails under Restricted → `outbound_network`, ML Build, allow PyPI | A | A | ✓ |
+| 6 | Default: service endpoints + NAT IPs; PENDING 14 days → EXPIRED (TWO) | DE | AD | ✗ |
+| 7 | Re-test (3.2 Q3 / 3.3 Q7): pypi denied by firewall → firewall application rule, not NSG | C | C | ✓ |
+
+### Weak spots
+
+- **Firewall vs NSG: fixed** on this re-test, after two misses. Re-test once more in a later section.
+- **Serverless egress control (Q1, also 3.2 Q6 D): still open.** Picked "NCC private endpoint rule that targets the hub firewall". An NCC private endpoint rule connects serverless *to one of your resources* (storage, Key Vault, SQL, a Private Link service). It doesn't route serverless's general egress through your firewall. Serverless egress is restricted with a **network policy** (Full / Restricted + allow-list, dry-run, evidence in `system.access.outbound_network`). Rule of thumb: **NCC = how serverless reaches your things. Network policy = what serverless may reach at all.** Re-test next quiz.
+- **One network policy per workspace (Q6 E).** Each workspace links to **exactly one** policy. Workspaces without an assignment get the account's default policy (editable, not deletable). Also missed A: the default serverless connectivity with no private endpoint is **service endpoints for storage, NAT IPs for everything else**. Re-test.
+- IP access lists vs Private Link (from 3.3): still open, re-test.
