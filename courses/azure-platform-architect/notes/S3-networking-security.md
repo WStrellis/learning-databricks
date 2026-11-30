@@ -619,6 +619,116 @@ More details (expandable in the lesson):
 
 ---
 
-<!-- Next: 3.5 Customer-Managed Keys -->
+## 3.5 Customer-Managed Keys
+
+Lecture, 12 min. Theme: *holding the revocation power.*
+
+Objective: apply the three CMK scopes from Key Vault or Managed HSM.
+
+Customer-managed keys (CMK) let a regulated organization **hold the power to revoke access** to its Databricks data. On Azure there are three scopes. Each one connects to Key Vault (or Managed HSM) in its own way, with its own rotation and revocation behavior. Serverless workspaces reduce this to a single key.
+
+Overlap: the CMK ARM parameters are in [S1 1.3 B](S1-workspace-administration.md#13-deploying-workspaces). The AzureDatabricks app ID as the Key Vault grantee is in [S2 2.1](S2-cloud-integrations.md#21-microsoft-entra-id-native-integration). "No built-in Azure Policy for CMK" is in [S2 2.6](S2-cloud-integrations.md#26-monitoring-policy-and-cost-integrations).
+
+### A. Key scopes and the Key Vault family ⚠️
+
+By default, Azure Databricks manages the keys that encrypt notebooks, secrets, cluster disks, and the workspace storage account. CMK puts **your** key from **Azure Key Vault** or **Azure Key Vault Managed HSM** underneath that encryption, in **three independent scopes**. **All three require Premium.**
+
+| Managed services | Managed disks | Workspace storage (DBFS root) |
+|---|---|---|
+| **Control plane** data | **Compute plane** | **Workspace storage** |
+| Notebook source and interactive results, secrets, SQL queries and query history, Git credentials, AI/BI dashboards (**created after November 1, 2024**), Genie Agents (**after April 10, 2025**), AI Search indexes, Lakebase Autoscaling project data, model serving images | **Temporary data disks** of classic compute VMs (**not OS disks**) | The managed RG storage account: DBFS root, FileStore, job and SQL results, MLflow models, notebook revisions |
+| ARM `encryption.entities.managedServices`: key vault URI, key name, and a **specific key version** | A **disk encryption set** is created in the managed RG. ARM `encryption.entities.managedDisk` with `rotationToLatestKeyVersionEnabled`. | Configured on the storage account (portal Encryption blade, `prepareEncryption` parameter) |
+| Applies to classic and serverless | **Classic compute only** | **Not DBFS mounts**, which encrypt with their own storage |
+
+> **Serverless workspaces need only the managed services key.** In a serverless workspace, storage is a managed service, so the managed services key also encrypts the workspace catalog and root storage. The DBFS root and managed disk keys don't apply: the ARM schema rejects `prepareEncryption`, `requireInfrastructureEncryption`, and managed disk encryption in serverless compute mode. The CMK overview also lists a **fourth feature: CMK for Unity Catalog**, for catalogs on default storage.
+
+### B. Wiring the Key Vault ⚠️
+
+| Scope | Who needs access to the key | Grant |
+|---|---|---|
+| Managed services | The **AzureDatabricks** enterprise app (`2ff814a6-3304-4ab8-85cb-cd0e6f879c1d`). The portal and PowerShell flows also give the workspace storage account's managed identity the same role. | RBAC role **Key Vault Crypto Service Encryption User**, or access policy key permissions **`get`, `wrapKey`, `unwrapKey`** |
+| Managed disks | The **system-assigned identity of the disk encryption set** in the managed RG | Same role or permissions. A missing grant shows up as **`Cloud Provider Launch Failure: KeyVaultAccessForbidden`**. |
+| Workspace storage | The **managed identity created on the workspace storage account** | Same role. The portal adds an access policy automatically when the vault uses the policy model. |
+
+More details (expandable in the lesson):
+
+- **Vault requirements:**
+  - The vault must be in the **same Entra tenant** as the workspace. Managed disks and workspace storage also need the **same region**.
+  - Create the vault with **purge protection**.
+  - Key Vault soft-delete retention defaults to **90 days** and is configurable from **7 to 90 days** at vault creation. It can't be changed afterwards.
+- **Key types:** RSA software or HSM keys. Auto-rotation for managed disks supports RSA **2048, 3072, and 4096**. Managed disk CMK is **unsupported on FedRAMP** workspaces.
+- **Key version:** managed services and managed disks reference a **specific key version** in ARM. Workspace storage accepts a **versionless** key identifier (the latest version is used), but the Databricks portal procedure still asks you to re-save the identifier after a rotation.
+- **Timing:** managed services and disk keys can be added **at creation or later**. **Existing data isn't re-encrypted.** Double encryption is creation-only (below). **Terminate all compute** before enabling managed disk CMK.
+
+### C. Rotation and revocation ⚠️
+
+| Rotation | Revocation | One-way doors |
+|---|---|---|
+| **Managed services:** update the workspace with the new key or version, and **keep the old key available for 24 hours** | **Managed services:** after the cache interval, reads and writes of protected data fail. **Delete the key and workspace login fails** and notebooks become unreadable. | **Managed services and managed disk CMK can't be disabled** once enabled |
+| **Managed disks:** set `rotationToLatestKeyVersionEnabled` and the disk encryption set follows new versions. Otherwise update manually and keep the old key until the update completes. | **Managed disks:** **compute stops working**. The rest of the workspace is unaffected. | **Double encryption** (`requireInfrastructureEncryption`) **must be chosen at workspace creation**: data is encrypted twice, with two algorithms and two keys |
+| **Workspace storage:** re-save the key identifier on the workspace's Encryption page after any rotation (new versions of the same key included). Azure Storage itself picks up a new version of a versionless identifier within a day. | **Workspace storage:** DBFS root data is **inaccessible until the key is recovered** | Change-control every key operation and **alert on Key Vault access policy edits** |
+
+> **Where CMK shows up in system tables.** With managed services CMK enabled, the **query history** system table encrypts `statement_text` and `error_message` by default. That matters for security teams that read those columns.
+
+**Which scope, which symptom** (quick map):
+
+| You revoke or break access to... | What breaks |
+|---|---|
+| Managed services key | Notebooks, secrets, queries, login (control plane data) |
+| Managed disk key | Classic clusters can't launch or keep running (`KeyVaultAccessForbidden`) |
+| Workspace storage key | DBFS root: FileStore, job results, MLflow models, notebook revisions |
+
+### Key takeaways
+
+- Three scopes: managed services (control plane), managed disks (classic VM data disks), workspace storage (DBFS root). Premium required.
+- Key Vault or Managed HSM in the same tenant, with purge protection on. Grant Key Vault Crypto Service Encryption User to the right identity for each scope.
+- Serverless workspaces need only the managed services key.
+- Rotation keeps the old key available. Revocation is both the feature and the hazard.
+- Managed services and disk CMK can't be disabled. Double encryption is creation-time only.
+
+### Course vs docs
+
+- **Matches the docs** (CMK pages updated Sep to Nov 2026):
+  - the covered data list with the November 1, 2024 and April 10, 2025 cutoffs, and the ARM properties and specific-version rule
+  - data disks not OS disks, the disk encryption set and its identity, `KeyVaultAccessForbidden`, and classic-only disks
+  - DBFS root contents and no mounts, `get` / `wrapKey` / `unwrapKey`, RSA sizes, FedRAMP
+  - add later with no re-encryption, terminate compute first, keep the old key for 24 hours, the revocation effects, "can't disable", double encryption at creation only, and the query history columns
+- **Four features, not three.** The docs count four CMK features: managed services, managed disks, DBFS root, and **Unity Catalog**. The lesson mentions the fourth only in a side note.
+- **"Serverless needs only the managed services key" needs care.** That's about **serverless workspaces** (consistent with [S1 1.2](S1-workspace-administration.md#12-workspace-types-and-tiers)). In a classic/hybrid workspace, **serverless SQL** results still sit on DBFS root, and the docs say the DBFS root CMK applies to them. I couldn't find the "ARM rejects these parameters in serverless mode" detail on the cited pages.
+- **Purge protection:** the lesson says *required*. The docs' examples enable it, and the DBFS portal flow turns on soft delete and purge protection automatically. Treat it as required in practice.
+- **Soft-delete 7–90 days** comes from the general Key Vault soft-delete page (cited), not the Databricks pages. The managed services page talks about recovering a deleted key within 30 days.
+- **Workspace storage rotation:** I couldn't find "Azure Storage picks up a new version within a day" on the Databricks pages. They tell you to update the key identifier and save after regenerating. Do that.
+- **`prepareEncryption`** isn't named on these pages but is in the ARM template reference (and in S1 1.3).
+
+### Official references (from the lesson, checked 2026-10-27)
+
+- [Customer-managed keys for encryption](https://learn.microsoft.com/en-us/azure/databricks/security/keys/customer-managed-keys)
+- [CMK for managed services](https://learn.microsoft.com/en-us/azure/databricks/security/keys/cmk-managed-services-azure/)
+- [Configure CMK for managed services](https://learn.microsoft.com/en-us/azure/databricks/security/keys/cmk-managed-services-azure/customer-managed-key-managed-services-azure)
+- [CMK for managed disks](https://learn.microsoft.com/en-us/azure/databricks/security/keys/cmk-managed-disks-azure/cmk-managed-disks-azure)
+- [CMK for DBFS root](https://learn.microsoft.com/en-us/azure/databricks/security/keys/customer-managed-keys-dbfs/)
+- [Double encryption for DBFS root](https://learn.microsoft.com/en-us/azure/databricks/security/keys/double-encryption)
+- [Key Vault soft-delete overview](https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview)
+- [Configure DBFS root CMK in the portal](https://learn.microsoft.com/en-us/azure/databricks/security/keys/customer-managed-keys-dbfs/cmk-dbfs-azure-portal)
+- [Azure Storage CMK overview](https://learn.microsoft.com/en-us/azure/storage/common/customer-managed-keys-overview)
+
+### ⚡ Quick review
+
+- [ ] The three CMK scopes: what each encrypts, and which plane it belongs to. What's the fourth CMK feature?
+- [ ] Which scopes apply to a serverless workspace? Why?
+- [ ] For each scope, which identity needs the key? Which role or access policy permissions?
+- [ ] Clusters fail with `KeyVaultAccessForbidden`: which scope and which identity?
+- [ ] Vault requirements: tenant, region, purge protection, soft-delete window
+- [ ] Which scopes need a specific key version? Which accepts versionless?
+- [ ] Does adding CMK later re-encrypt existing data? What must you do before enabling disk CMK?
+- [ ] Rotation rule for managed services. What does `rotationToLatestKeyVersionEnabled` do?
+- [ ] What breaks when you revoke each key?
+- [ ] Which CMK settings can't be undone, and which can only be chosen at creation?
+- [ ] What changes in the query history system table with managed services CMK?
+
+---
+
+<!-- Next: 3.6 Perimeter and Compliance -->
+
 
 

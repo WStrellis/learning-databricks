@@ -92,6 +92,11 @@ S1 = [Workspace administration](notes/S1-workspace-administration.md), S2 = [Clo
 
 | Term | What it means | See |
 |---|---|---|
-| **CMK (customer-managed key)** | Encryption with your own key in Key Vault instead of a Microsoft-managed one. Covers managed services, managed disks, and workspace storage. | 3.5 (coming) |
+| **CMK (customer-managed key)** | Encryption with **your** key from Key Vault or Managed HSM instead of a Microsoft-managed one. Three scopes: managed services, managed disks, and workspace storage (DBFS root), plus a fourth for Unity Catalog. Premium only. | [3.5](notes/S3-networking-security.md#35-customer-managed-keys) |
+| **Disk encryption set** | An Azure resource in the managed RG that applies your CMK to classic cluster data disks. Its system-assigned identity needs the key. | [3.5 B](notes/S3-networking-security.md#35-customer-managed-keys) |
+| **Double encryption (infrastructure encryption)** | Workspace storage encrypted twice, with two algorithms and two keys (`requireInfrastructureEncryption`). **Creation-time only.** | [3.5 C](notes/S3-networking-security.md#35-customer-managed-keys) |
+| **Key Vault Crypto Service Encryption User** | The Azure RBAC role that lets an identity wrap and unwrap with a key. Granted to the right identity for each CMK scope. | [3.5 B](notes/S3-networking-security.md#35-customer-managed-keys) |
+| **Managed HSM** | Azure Key Vault Managed HSM: a single-tenant, FIPS 140-3 Level 3 hardware key store. An alternative to a standard Key Vault for CMK. | [3.5 A](notes/S3-networking-security.md#35-customer-managed-keys) |
+| **Purge protection / soft delete** | Key Vault safety settings. Soft delete keeps deleted keys for 7–90 days (set at vault creation). Purge protection stops anyone from permanently deleting them early. Required for CMK vaults. | [3.5 B](notes/S3-networking-security.md#35-customer-managed-keys) |
 | **Data exfiltration** | Data leaving to places it shouldn't. Defended in layers: SCC + VNet injection, firewall FQDN rules, private endpoints, UC + audit, serverless network policies. | [3.2 D](notes/S3-networking-security.md#32-egress-control-with-udrs-and-firewalls) |
 | **Key Vault-backed secret scope** | A Databricks secret scope that reads secrets from Azure Key Vault (access-policy model only). | [S2 2.4 C](notes/S2-cloud-integrations.md#24-storage-and-key-vault-integration) |
