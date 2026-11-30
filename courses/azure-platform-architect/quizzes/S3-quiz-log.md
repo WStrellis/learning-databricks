@@ -100,3 +100,24 @@ Score: **6/7** (5/6 on 3.5, plus one 3.4 re-test). Placeholder-only format instr
 - **NCC vs network policy: fixed** on this re-test. Re-test once more in a later section.
 - **Managed disk CMK and FedRAMP (Q6 D).** Managed disk CMK is **unsupported** on FedRAMP workspaces. The other true statement was C: with managed services CMK, the query history system table encrypts `statement_text` and `error_message` by default. Minor detail. Re-test once.
 - Still open: one network policy per workspace / default serverless connectivity (3.4 Q6), and IP access lists vs Private Link (3.3 Q6).
+
+## 3.6 Perimeter and Compliance (2026-11-30)
+
+Score: **4/7** (4/6 on 3.6, missed the 3.4 re-test). Placeholder-only format instructions.
+
+| # | Topic | Answer | Correct | Result |
+|---|---|---|---|---|
+| 1 | IP allow list breaks SCC cluster launch → add NAT egress IP or back-end PL | A | A | ✓ |
+| 2 | PL traffic not filtered by IP lists; public outside HQ rejected (TWO) | CD | CD | ✓ |
+| 3 | Order: account defaults → deploy workspace → cluster policies → regulated data | DCBA | CBDA | ✗ |
+| 4 | CSP permanent after regulated data → separate workspace for DC-series | B | B | ✓ |
+| 5 | ACU alone still starts the add-on charge | D | D | ✓ |
+| 6 | ACU window / not serverless; 14-day audit deletion (TWO) | BD | BE | ✗ |
+| 7 | Re-test (3.4 Q6): default policy applies; exactly one policy per workspace | D | C | ✗ |
+
+### Weak spots
+
+- **IP access lists vs Private Link: fixed** (Q2, after the 3.3 miss).
+- **One network policy per workspace / default policy: missed twice** (3.4 Q6 E, 3.6 Q7). The rules: every account has a **default policy**, which applies to any workspace without an explicit assignment. It can be **edited but not deleted**. **Each workspace links to exactly one policy**, so there's no stacking and no "most restrictive wins". To make new workspaces Restricted by default, **edit the default policy** to Restricted. Re-test next quiz.
+- **No Azure Policy built-in for CMK (Q6 D).** Already covered in S2 2.6 and repeated in 3.6 D: none of the nine built-ins checks CMK. Audit the workspace `encryption` properties with **Resource Graph**, or write a custom policy. Re-test.
+- **Ordering, cluster policies (Q3).** Put "update cluster policies" first. Cluster policies live **inside a workspace**, so they can't come before the workspace is deployed. Logic: account defaults (shape new workspaces) → deploy → adjust policies inside it → only then regulated data. Minor.
