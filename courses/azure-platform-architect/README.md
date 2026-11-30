@@ -8,6 +8,10 @@ E-learning course, English, about 6 hours. 3 sections, 25 lessons. Ends with a s
 - Badge / certification page: https://www.databricks.com/learn/certification/databricks-on-azure
 - Docs: https://learn.microsoft.com/en-us/azure/databricks/
 
+## Vocabulary
+
+[vocabulary.md](vocabulary.md): course-wide glossary with links into the notes. Add new terms as each lesson is noted.
+
 ## Outline
 
 Read from the course syllabus on 2026-11-21. Lessons are SCORM modules unless marked otherwise.
