@@ -39,3 +39,23 @@ Score: **5/7** (4/6 on 3.2, plus one Section 1 re-test). Placeholder-only format
 - **Firewall vs NSG for control plane traffic (Q3).** Picked "outbound NSG rule to the AzureDatabricks tag, no firewall rule". The question was about what to allow *on Azure Firewall*. An NSG only filters at the subnet and does nothing to the firewall. Once `0.0.0.0/0` points at the firewall, anything not bypassed by a service-tag route has to be allowed there, and the lesson says to **use FQDN application rules (`*.azuredatabricks.net`, `adb-…`, `adb-dp-…`), because control plane IPs change and names don't**. Also, the AzureDatabricks outbound NSG rule already exists (auto-managed, 3.1), so "adding" it changes nothing. Re-test in the next quiz.
 - **Hub firewall doesn't cover serverless (Q6 D).** UDRs, NSGs and the hub firewall only govern **classic** compute in your VNet. Serverless runs in the Databricks subscription, so its egress is controlled by **serverless network policies + NCC** (exfiltration layer 5, lesson 3.4). Re-test after 3.4.
 - **Managed RG deny assignment: confirmed** (second correct re-test). Retire it.
+
+## 3.3 Azure Private Link (2026-11-30)
+
+Score: **5/7** (5/6 on 3.3, plus one 3.2 re-test). Placeholder-only format instructions.
+
+| # | Topic | Answer | Correct | Result |
+|---|---|---|---|---|
+| 1 | Four workspaces in a region → dedicated web auth workspace hosts `browser_authentication` | D | D | ✓ |
+| 2 | Back-end only: `NoAzureDatabricksRules`; `databricks_ui_api` in a dedicated workspace-VNet subnet (TWO) | AE | AE | ✓ |
+| 3 | Order: prereqs → FE endpoints + DNS → verify from corp → disable public access | DBCA | DBCA | ✓ |
+| 4 | Cluster dies ~12 min, nslookup gives public IP → link the private DNS zone | A | A | ✓ |
+| 5 | Branch resolves public IP → branch resolver not forwarding the private zone | C | C | ✓ |
+| 6 | `general_access` Beta, multi-region; PE subnet NSG ports (TWO) | AD | BD | ✗ |
+| 7 | Re-test (3.2 Q3): firewall allow-list for Databricks web/API → FQDN application rules | A | B | ✗ |
+
+### Weak spots
+
+- **Firewall vs NSG for Databricks traffic: missed twice** (3.2 Q3, 3.3 Q7). Both times picked "outbound NSG rule to the AzureDatabricks tag". Mental model: an **NSG is a subnet-level allow/deny list**. It never makes the firewall allow anything. When `0.0.0.0/0` points at Azure Firewall, the **firewall** is the thing dropping traffic, so the fix has to be a **firewall rule**. Pick **application rules by FQDN** (`*.azuredatabricks.net`, `adb-…`, `adb-dp-…`) because names stay stable when IPs rotate. Alternatively, a UDR bypass with the `AzureDatabricks` service tag keeps that traffic off the firewall entirely. The outbound NSG rule to the AzureDatabricks tag already exists anyway, because Databricks manages it. Re-test next quiz with a fresh scenario.
+- **IP access lists vs Private Link (Q6 A).** IP access lists only evaluate **public** requests. Private Link traffic arrives with private IPs and **can't be blocked by IP access lists**. With public access Disabled, the lists aren't evaluated at all. Re-test.
+- Hub firewall doesn't cover serverless (from 3.2): still waiting for 3.4.
