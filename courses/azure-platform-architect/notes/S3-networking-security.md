@@ -418,7 +418,7 @@ Why `NoAzureDatabricksRules` for back-end: with the private endpoint carrying cl
 - **"Standard" and "simplified" are gone from the docs.** They now say *dedicated private web auth workspace* and *alternative configuration*. Expect older exam material to use the old names.
 - **`general_access` is Beta** for both workspace and account-level private access, per the docs. The lesson's "workspace access needs a preview toggle" isn't stated. Custom URLs are Public Preview.
 - **The `pl-auth` record format is inconsistent in the docs.** One page says `pl-auth.<region>`, another says `<region>.pl-auth` (e.g. `westus.pl-auth`). The lesson's advice applies: check the record against the deployed endpoint's DNS configuration, don't type it from memory.
-- **Not found on the cited pages:** the `X_NHC_CONTROL_PLANE_HTTP_ERROR` event code, the GA labels for `databricks_ui_api` and `browser_authentication` (no status shown, which usually means GA), and the claim that IP access lists aren't evaluated when public access is Disabled.
+- **Not found on the cited pages:** the `X_NHC_CONTROL_PLANE_HTTP_ERROR` event code, the GA labels for `databricks_ui_api` and `browser_authentication` (no status shown, which usually means GA). (The IP access list point is confirmed on the workspace IP access list page, see 3.6.)
 - **NAT gateway:** the docs say to set "Deploy with NAT Gateway" to **No** for a new back-end workspace, which matches the lesson's "don't deploy the managed NAT gateway".
 - Consistent with [S1 1.2](S1-workspace-administration.md#12-workspace-types-and-tiers): serverless workspaces support front-end Private Link but not back-end (they have no classic compute plane).
 
@@ -728,7 +728,148 @@ More details (expandable in the lesson):
 
 ---
 
-<!-- Next: 3.6 Perimeter and Compliance -->
+## 3.6 Perimeter and Compliance
+
+Lecture, 12 min. Theme: *who may reach the workspace, and how it's hardened and evidenced.*
+
+Objectives: compose IP access lists with Private Link; position the compliance security profile on Azure.
+
+The last controls are the **perimeter** (who may reach the workspace, and from where) and the **compliance profile** (how the workspace is hardened and evidenced for regulated standards).
+
+### A. IP access lists and public network access ⚠️
+
+| Workspace IP access lists | Account console IP access lists | Context-based ingress control (GA) |
+|---|---|---|
+| **Premium**, **IPv4 only**. Enable with `enableIpAccessLists`, then manage ALLOW and BLOCK lists. | Same model for `accounts.azuredatabricks.net`, also 1,000 values | Policies on **identity, source, and access type** (what they can reach). Evaluated **with** IP access lists using **logical AND**. |
+| **Block lists win, then allow lists.** With no allow list, everything is allowed. | **Serverless requests to account APIs come from Databricks addresses** you can't allow-list, so they need an account-level exemption | Databricks recommends it as the **single policy engine** instead of maintaining both |
+| Up to **1,000 IP or CIDR values** across all lists. A change that would lock out the caller is rejected. | **Not supported** with Azure management groups, Azure Government, or Azure China (Mooncake) | Denials and dry-run denials are recorded in **`system.access.inbound_network`** |
+| **With SCC, the compute plane's public egress IPs must be on the allow list**, or use back-end Private Link. Otherwise clusters can't launch. | | Not available in West India or (most) Azure China regions. IP access lists are the fallback there. |
+
+> **Composing with Private Link.** IP access lists only see **public** IP addresses.
+> - With `publicNetworkAccess = Enabled`, they filter public requests, while Private Link traffic passes on private IPs.
+> - With `publicNetworkAccess = Disabled`, all public ingress is blocked and the lists **aren't evaluated at all**.
+>
+> The **regulated pattern** is front-end Private Link with public access disabled. The **hybrid pattern** is Private Link plus public access constrained by lists and ingress policies. (Same point as [3.3 C](#33-azure-private-link).)
+
+The SCC + IP access list trap: once you turn on an allow list, classic clusters also call the control plane from their **NAT gateway / firewall egress IP**. Add that IP, or use back-end Private Link so the traffic doesn't arrive as public.
+
+### B. The Enhanced Security and Compliance add-on ⚠️
+
+Three features ship under one **Premium-plan add-on**. **Enabling any one of them starts the add-on charge.**
+
+| Compliance security profile (CSP) | Enhanced security monitoring (ESM) | Automatic cluster update (ACU) |
+|---|---|---|
+| **CIS Level 1 hardened image**, automatic cluster updates, ESM agents, **TLS 1.2+ everywhere** including the metastore | **Ubuntu CIS Level 1 image** with **file integrity monitoring, antivirus and malware detection, and vulnerability scanning** | Default window: **first Sunday of the month at 01:00 UTC**, configurable monthly or twice-monthly |
+| Only VM types that support **Azure Virtual Network encryption** are allowed. VNet encryption itself becomes mandatory on existing CSP workspaces too (date: see Course vs docs). | Findings flow to the **audit log system table**, and reports go to workspace admins | Applies to classic all-purpose and jobs compute, pools, and classic SQL warehouses. **Not serverless.** |
+| **Partner-powered AI features** are affected. Some Genie and Genie Code agentic features stay unavailable unless an admin enables the setting. With it off, Databricks-hosted Genie Code models are available only under the HIPAA standard ([S2 2.5](S2-cloud-integrations.md#25-integrating-azure-services)). | **Classic compute only.** Agents **can't be disabled.** | **Permanently on** wherever CSP is enabled |
+
+**CSP standards on Azure:** C5, CCCS Medium (Protected B), **HIPAA**, **HITRUST**, **IRAP**, ISMAP, K-FSI, **PCI-DSS**, TISAX, UK Cyber Essentials Plus. **No FedRAMP** in the Azure CSP list.
+
+> **CSP is a requirement for regulated data, not an option.** Since **September 1, 2026**, CSP has been required to process data protected under HIPAA, HITRUST, and IRAP. The current docs list it as required for **every** standard above. HIPAA controls also demand **managed services CMK** (3.5) or storing interactive notebook results in the customer account, and only the VM types CSP supports.
+
+**CSP is one control, not the whole compliance posture.** Pair it with:
+- **Fine-grained data controls in Unity Catalog:** row filters and column masks on individual tables. **ABAC** policies apply the same row filter and column mask rules at catalog, schema, or metastore scope (Beta) wherever governed tags match, including masks keyed on identity attributes such as `department` (Beta, S2 2.2).
+- **Governed tags:** account-level tag keys with allowed values and ASSIGN permissions. They feed ABAC and give an auditor classification evidence. **Data Classification** applies the `class.*` system tags to sensitive columns automatically.
+- **Data exfiltration controls** from the *Security Best Practices for Azure Databricks* paper (v2.3, June 2026, on the Security and Trust Center). That means your own VNet plus the 3.1–3.4 controls: firewall, Private Link, IP access lists and ingress policies, the serverless firewall and storage firewalls. Add the in-workspace exfiltration settings (downloads, exports, notebook results), workspace isolation into separate networks, and Unity Catalog as the data broker.
+- **The evidence:** the Databricks **Security and Trust Center** compliance page (databricks.com/trust/compliance) lists certifications and attestations, plus the self-service due-diligence package. The **SOC 2 Type II** report and the Enterprise Security Guide are available through your account team.
+
+### C. Living with CSP ⚠️
+
+> **Irreversibility.** Enabling CSP or adding a compliance standard is meant to be **permanent**. A workspace that has **processed regulated data can't have the profile or a standard removed**. Reverting means **deleting and recreating the workspace**. A workspace that never processed regulated data can ask support to disable it. The **account-level defaults** (`csp-enablement-account` and `esm-enablement-account` in the account settings CLI) enforce the posture on every **new** workspace, which is the right setting for a regulated organization.
+
+**Configuring it** (expandable in the lesson):
+
+| Tool | How |
+|---|---|
+| ARM / Bicep | The `enhancedSecurityCompliance` block: `complianceSecurityProfile.value`, `complianceSecurityProfile.complianceStandards` (`HIPAA`, `PCI_DSS`, `HITRUST`, `IRAP_PROTECTED`, `UK_CYBER_ESSENTIALS_PLUS`, `CANADA_PROTECTED_B`, or `NONE` for hardening without a standard), `enhancedSecurityMonitoring.value`, `automaticClusterUpdate.value`. **With CSP enabled, the template must set the last two to `Enabled` explicitly.** |
+| Azure CLI | `az databricks workspace create ... --enable-compliance-security-profile --compliance-standards='["HIPAA"]' --enable-enhanced-security-monitoring --enable-automatic-cluster-update` |
+| Terraform | The azurerm `enhanced_security_compliance` block (provider 4.73.0+) accepts HIPAA, PCI_DSS, HITRUST, IRAP_PROTECTED, CYBER_ESSENTIAL_PLUS, CANADA_PROTECTED_B, ISMAP, K_FSI, GERMANY_C5, GERMANY_TISAX, plus FedRAMP and ITAR values that **don't apply on Azure**. It requires ESM and ACU set to `true` alongside. The Databricks Terraform page still lists only HIPAA, PCI_DSS, and NONE, so check the provider version you run. |
+| Account defaults | `databricks account settings csp-enablement-account update --json '{"setting_value": {"compliance_security_profile_workspace": {"enabled": true}}}'` and the matching `esm-enablement-account update`. These shape **new workspaces only**. |
+
+**Operational realities** (expandable in the lesson):
+
+- **Instance narrowing:** unsupported VM types disappear from the picker. Revisit cluster policies, and plan VNet-encryption-capable VM types before the enforcement date.
+- **ESM updates** can take up to **six hours** to propagate. Azure **confidential computing VMs (DC and EC series) can't run** with ESM enabled.
+- **Cost:** the add-on is priced at **10% of list price** added to the workspace's Azure Databricks product spend.
+- **Serverless compute isn't covered by ESM or ACU.** Its compliance posture comes from the platform.
+
+### D. Evidence and Azure Policy ⚠️
+
+| Databricks-side evidence | Azure Policy built-ins | The reference architecture |
+|---|---|---|
+| **`system.access.audit`**: every account and workspace action, with `audit_level`, `service_name`, `action_name`, `request_params`. Account-level events carry `workspace_id = 0`. | **Nine** definitions in the Azure Databricks category, including *Workspaces should use private link* (Audit), *disable public network access* (Audit, Deny), *be in a virtual network* (Audit, Deny), *Clusters should disable public IP* (Audit, Deny), *be Premium SKU* (Audit, Deny), *Resource logs should be enabled* (AuditIfNotExists) | Data exfiltration protection layers from 3.2: SCC, firewall, private endpoints, Unity Catalog, serverless policies |
+| `system.access.outbound_network` and `system.access.inbound_network` for network policy decisions | **Three DeployIfNotExists** definitions add private endpoints, private DNS zones, and diagnostic settings to Log Analytics | Map each CSP standard's controls to those layers, and to the CMK scopes from 3.5 |
+| **Deleting a workspace removes its audit events older than 14 days.** Export required `system.access.audit` rows to a governed retention store before deletion. Azure diagnostic settings alone don't archive account-level events. | **None of them checks customer-managed keys.** Audit CMK from the workspace `encryption` properties with **Resource Graph**. Assign at **management group** scope with Deny where the estate is mature. | Rehearse producing Databricks logs, Azure activity and resource logs, and **Key Vault audit** before the audit |
+
+The Azure Policy column repeats [S2 2.6](S2-cloud-integrations.md#26-monitoring-policy-and-cost-integrations), with one addition: audit CMK with Resource Graph.
+
+### Key takeaways
+
+- IP access lists: Premium, 1,000 IP or CIDR values, block then allow. They only see public IPs and are skipped when public network access is disabled.
+- Context-based ingress control is the recommended single policy engine. Denials land in `system.access.inbound_network`.
+- The add-on bundles CSP, ESM, and ACU. CSP standards on Azure include HIPAA, HITRUST, IRAP, PCI-DSS, and six more, with no FedRAMP.
+- CSP has been required for HIPAA, HITRUST, and IRAP data since September 1, 2026. VNet encryption on CSP workspaces is being enforced (lesson: February 1, 2027).
+- Enabling CSP is permanent. Set the account-level defaults and gather evidence from system tables, Azure logs, and Key Vault.
+- CSP is one control. Pair it with row filters, column masks, governed tags and ABAC, and the exfiltration controls from the Azure security best practices paper. The Trust Center compliance page holds the attestations.
+
+### Course vs docs
+
+- **VNet encryption date conflict.** The lesson says VNet encryption becomes mandatory on CSP workspaces on **February 1, 2027**. The CSP page (updated 2026-10-19) says **"Starting June 1, 2027"**. Use the docs date and recheck.
+- **Partner-powered AI default.** The lesson says it's off by default under CSP. The CSP page says the **Partner-powered AI features setting is enabled by default**, and that some features (Genie Code) are limited or unavailable when it's off. It doesn't name Genie Agents or Genie One. Recheck before relying on either.
+- **VM types:** the docs require VM types that support VNet encryption (GPU VMs too, though not enforced). The lesson's "CPU VM types only" is narrower than the docs.
+- **ESM vulnerability scan reports** are **emailed to workspace admins**, per the docs. File integrity and antivirus findings go to the audit log system table.
+- **Context-based ingress:** the docs list identity, source, and **access type** (not "endpoint"). Unavailable in West India and in Azure China regions other than China North 3. Azure Government isn't mentioned.
+- **Not found on the cited pages:**
+  - the 1,000-value limit and lockout rejection for IP access lists
+  - the 10% list-price figure (the docs say "usage-based upcharge")
+  - the September 1, 2026 date (the docs simply say CSP is required for the listed standards)
+  - the `csp-enablement-account` / `esm-enablement-account` setting names
+  - "deleting a workspace removes audit events older than 14 days"
+  These may be on other pages, so recheck.
+- **Now confirmed from 3.3:** with public access disabled, IP access lists **aren't evaluated** (workspace IP access list page). I've updated the 3.3 note.
+
+### Official references (from the lesson, checked 2026-10-27)
+
+- [Workspace IP access lists](https://learn.microsoft.com/en-us/azure/databricks/security/network/front-end/ip-access-list-workspace)
+- [Account console IP access lists](https://learn.microsoft.com/en-us/azure/databricks/security/network/front-end/ip-access-list-account)
+- [Context-based ingress control](https://learn.microsoft.com/en-us/azure/databricks/security/network/front-end/context-based-ingress)
+- [Enhanced security and compliance add-on](https://learn.microsoft.com/en-us/azure/databricks/security/privacy/enhanced-security-compliance)
+- [Compliance security profile](https://learn.microsoft.com/en-us/azure/databricks/security/privacy/security-profile)
+- [Enhanced security monitoring](https://learn.microsoft.com/en-us/azure/databricks/security/privacy/enhanced-security-monitoring)
+- [Automatic cluster update](https://learn.microsoft.com/en-us/azure/databricks/admin/clusters/automatic-cluster-update)
+- [HIPAA compliance](https://learn.microsoft.com/en-us/azure/databricks/security/privacy/hipaa)
+- [ABAC in Unity Catalog](https://learn.microsoft.com/en-us/azure/databricks/data-governance/unity-catalog/abac/)
+- [Governed tags](https://learn.microsoft.com/en-us/azure/databricks/admin/governed-tags/)
+- [Audit log system table](https://learn.microsoft.com/en-us/azure/databricks/admin/system-tables/audit-logs)
+- [Azure Policy built-ins](https://learn.microsoft.com/en-us/azure/governance/policy/samples/built-in-policies)
+- [Databricks Trust Center: compliance](https://www.databricks.com/trust/compliance)
+- [Security Best Practices for Azure Databricks (PDF, June 2026)](https://www.databricks.com/sites/default/files/2026-07/jun-2026-azure-databricks-security-bestpractices-threat-model.pdf)
+- [Audit log delivery](https://learn.microsoft.com/en-us/azure/databricks/admin/account-settings/audit-log-delivery)
+- [Audit logs reference](https://learn.microsoft.com/en-us/azure/databricks/admin/account-settings/audit-logs)
+- [Azure Databricks pricing](https://azure.microsoft.com/en-us/pricing/details/databricks/)
+- [Terraform azurerm_databricks_workspace](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/databricks_workspace)
+
+### ⚡ Quick review
+
+- [ ] Workspace IP access lists: tier, IP version, evaluation order, limit
+- [ ] Why can turning on an allow list stop SCC clusters from launching? Two fixes.
+- [ ] What happens to IP access lists when public network access is Disabled? When it's Enabled and traffic arrives over Private Link?
+- [ ] Context-based ingress: dimensions, how it combines with IP access lists, where denials land
+- [ ] The three features of the add-on. What starts the charge? Roughly how much?
+- [ ] What does CSP change on compute (image, TLS, VM types)? Which date makes VNet encryption mandatory?
+- [ ] Name 5 CSP standards on Azure. Is FedRAMP one?
+- [ ] HIPAA on Azure Databricks: what besides CSP?
+- [ ] ESM: what it adds, where findings go, what it can't run with
+- [ ] ACU default window. Does it cover serverless?
+- [ ] Can you turn CSP off? What do account-level defaults do?
+- [ ] ARM: which two settings must be explicitly Enabled with CSP?
+- [ ] Why export `system.access.audit` before deleting a workspace?
+- [ ] Is there an Azure Policy built-in for CMK? How do you audit it instead?
+
+---
+
+<!-- Next: 3.7 Demo: Azure Databricks Networking and Security Fundamentals (video) -->
+
 
 
 
