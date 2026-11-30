@@ -80,3 +80,23 @@ Score: **5/7** (4/6 on 3.4, plus one 3.2/3.3 re-test). Placeholder-only format i
 - **Serverless egress control (Q1, also 3.2 Q6 D): still open.** Picked "NCC private endpoint rule that targets the hub firewall". An NCC private endpoint rule connects serverless *to one of your resources* (storage, Key Vault, SQL, a Private Link service). It doesn't route serverless's general egress through your firewall. Serverless egress is restricted with a **network policy** (Full / Restricted + allow-list, dry-run, evidence in `system.access.outbound_network`). Rule of thumb: **NCC = how serverless reaches your things. Network policy = what serverless may reach at all.** Re-test next quiz.
 - **One network policy per workspace (Q6 E).** Each workspace links to **exactly one** policy. Workspaces without an assignment get the account's default policy (editable, not deletable). Also missed A: the default serverless connectivity with no private endpoint is **service endpoints for storage, NAT IPs for everything else**. Re-test.
 - IP access lists vs Private Link (from 3.3): still open, re-test.
+
+## 3.5 Customer-Managed Keys (2026-11-30)
+
+Score: **6/7** (5/6 on 3.5, plus one 3.4 re-test). Placeholder-only format instructions.
+
+| # | Topic | Answer | Correct | Result |
+|---|---|---|---|---|
+| 1 | `KeyVaultAccessForbidden` at cluster launch → disk encryption set identity | C | C | ✓ |
+| 2 | MS/disk CMK can't be disabled; serverless workspace needs only MS key (TWO) | BE | BE | ✓ |
+| 3 | Order: new key version → update workspace → keep old 24 h → disable old | CADB | CADB | ✓ |
+| 4 | Emergency switch for notebooks, secrets, query history → managed services CMK | A | A | ✓ |
+| 5 | Double encryption on an existing workspace → creation-only, new workspace + migrate | D | D | ✓ |
+| 6 | Specific vs versionless key; query history columns encrypted (TWO) | AD | AC | ✗ |
+| 7 | Re-test (3.4 Q1): SaaS allow-list + private SQL → Restricted network policy + NCC PE rule | B | B | ✓ |
+
+### Weak spots
+
+- **NCC vs network policy: fixed** on this re-test. Re-test once more in a later section.
+- **Managed disk CMK and FedRAMP (Q6 D).** Managed disk CMK is **unsupported** on FedRAMP workspaces. The other true statement was C: with managed services CMK, the query history system table encrypts `statement_text` and `error_message` by default. Minor detail. Re-test once.
+- Still open: one network policy per workspace / default serverless connectivity (3.4 Q6), and IP access lists vs Private Link (3.3 Q6).
