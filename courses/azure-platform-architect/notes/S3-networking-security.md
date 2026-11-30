@@ -444,5 +444,181 @@ Why `NoAzureDatabricksRules` for back-end: with the private endpoint carrying cl
 
 ---
 
-<!-- Next: 3.4 Serverless Networking with NCCs -->
+## 3.4 Serverless Networking with NCCs
+
+Lecture, 12 min. Theme: *the VNet tools stop at the serverless boundary.*
+
+Objectives: attach NCCs for stable egress and private endpoint rules; meet the 2026 storage firewall migration.
+
+Serverless compute runs in the **Databricks subscription**, so **UDRs, NSGs, VNet injection, and your hub firewall (3.1–3.3) don't apply**. The serverless answers are:
+- **Network connectivity configurations (NCCs)** for *how* serverless reaches your resources
+- **Private endpoint rules** for doing it privately
+- A storage firewall model built on **Network Security Perimeter + a service tag**
+- **Egress network policies** for *what* serverless may reach at all
+
+### A. Network connectivity configurations ⚠️
+
+```mermaid
+flowchart LR
+    subgraph DBX["Databricks subscription"]
+        SC["Serverless compute<br/>SQL warehouses, jobs, notebooks,<br/>Lakeflow pipelines, model serving"]
+        NCC["NCC (account-level, regional)<br/>private endpoint rules"]
+        SC --> NCC
+    end
+    subgraph YOURS["Your subscription"]
+        ADLS["ADLS Gen2<br/>group_id dfs"]
+        KV["Key Vault"]
+        SQL["Azure SQL Database"]
+        PLS["Private Link service<br/>behind a Standard Load Balancer"]
+    end
+    NCC -- "private endpoint, approved in the portal" --> ADLS
+    NCC --> KV
+    NCC --> SQL
+    NCC --> PLS
+```
+
+| Scope and limits | Default connectivity | Recommended layout |
+|---|---|---|
+| **Account-level, one region each.** Created under Security in the account console. | **No private endpoint:** storage is reached over **service endpoints**, everything else from **NAT IPs** | **One NCC per business unit and region** |
+| Up to **20 NCCs per region** and **100 private endpoints per region** spread across them | Firewalls for non-storage resources use the published **`ip-ranges.json`**, refreshed up to **every 30 days**. New IPs are active **after 60 days**. | **Separate NCCs** for Private Link use cases and firewall use cases |
+| Each NCC attaches to up to **50 workspaces** | The **legacy stable IP list is decommissioned**. Automate the allow-list refresh. | **Premium** plan and **account admin** required |
+| Attach it from Workspaces → Update workspace in the account console. **Wait about 10 minutes and restart serverless services.** Once attached, an NCC can be **swapped but not removed**. | | |
+
+### B. Private endpoint rules ⚠️
+
+A private endpoint rule asks Databricks to create a private endpoint **from the serverless network to one of your resources**. It's dedicated to your account and reachable **only from workspaces attached to that NCC**.
+
+| Step | What happens |
+|---|---|
+| 1. Add rule | In the NCC: the destination's Azure **resource ID** plus the **sub-resource (group ID)**, e.g. `dfs` or `blob` for storage, `Sql` for Cosmos DB. API fields `resource_id` and `group_id` (`domain_names` for Private Link services and Application Gateway). |
+| 2. Approve | The connection shows as **Pending** on the target resource under Networking → Private endpoint connections. **An Azure owner approves it.** |
+| 3. Established | State moves from `PENDING` to `ESTABLISHED`. Propagation to serverless takes **about 10 minutes, up to 24 hours**. |
+| Lifecycle | Rules in `REJECTED`, `DISCONNECTED`, or `PENDING` for **14 days** become `EXPIRED`. **Azure bills each rule per hour it exists, regardless of state.** |
+
+More details (expandable in the lesson):
+
+- **Supported targets** (about 20 on the Azure list):
+  - Storage (`blob`, `dfs`, `web`), Key Vault, Azure SQL Database and Managed Instance, Cosmos DB (`Sql` or `MongoDB`), Database for PostgreSQL and MySQL
+  - Event Hubs, Event Grid, Service Bus, Cache for Redis and Managed Redis
+  - AI Search, AI Services, API Management, App Service, Application Gateway v2 (REST API only)
+  - Plus anything behind a **Standard Load Balancer** through a **Private Link service**
+- **Workspace root storage needs two rules**, one for `blob` and one for `dfs`. Model serving needs `blob`. SecureConnect needs both.
+- **Private Link service rules** support up to 100 domain names each. DNS chasing and redirects aren't supported.
+- **Products covered:** SQL warehouses, jobs, notebooks, Lakeflow pipelines, and model serving endpoints.
+
+**Serverless networking charges, billed by Azure:**
+
+| Connection type | Billed |
+|---|---|
+| Private connectivity per GB | **Waived until further notice** |
+| Private connectivity per hour | Yes |
+| Public connectivity per GB (NAT gateway pricing) | Yes |
+| Data transfer per GB | Yes |
+| Traffic over service endpoints to an NSP-protected storage account | **No data processing charge** |
+
+### C. The storage firewall migration ⚠️
+
+> **Serverless subnet-ID allow-lists no longer work.** A storage account that allow-lists the Azure Databricks serverless **subnet IDs** (the old NCC default-rule approach) can't connect anymore: serverless gets **`403 Forbidden`**. The fix is to associate the account with an Azure **Network Security Perimeter (NSP)** and allow the **`AzureDatabricksServerless`** service tag. **Since April 7, 2026**, configuring service endpoints itself requires an NSP. Databricks is onboarding workspace storage accounts that have firewalls to an NSP of its own, which it expects to finish by the end of 2026.
+
+| The target state for regional storage | Or go private | Symptoms of getting it wrong |
+|---|---|---|
+| Associate the storage account with an NSP | An NCC private endpoint rule with `group_id = dfs` (and `blob` where needed) removes the public path entirely | `PERMISSION_DENIED`, or *Request for user delegation key is not authorized*, when the account is **Secured by perimeter** instead of *Enabled from selected networks* |
+| Inbound rule allowing the **regional** service tag, e.g. `AzureDatabricksServerless.AustraliaEast` | The storage firewall can then deny everything else | `403 Forbidden` from serverless after the deadline, when subnet IDs are still the only allow-list |
+| Keep the NSP in **Transition** mode and the account on **Enabled from selected networks** | Private connectivity per hour is billed; per GB is waived | **Classic compute is also affected**: the firewall configuration applies to both compute planes |
+| Add the **paired secondary region** tag where Databricks uses one (same idea as 3.2 B) | | |
+
+This is the serverless half of the storage firewall table in [S2 2.4 B](S2-cloud-integrations.md#24-storage-and-key-vault-integration). The classic half is the access connector as a trusted service or resource instance rule.
+
+### D. Serverless egress network policies ⚠️
+
+Network policies govern **what serverless compute may reach**.
+- Every account has a **default policy** that applies to any workspace without an explicit assignment. It can be **edited but not deleted**.
+- **Each workspace links to exactly one policy.**
+
+| Full access | Restricted access | Dry-run mode |
+|---|---|---|
+| Allow all destinations. The default posture, right for sandboxes. | Only **UC external locations in the region**, **listed FQDNs and Azure storage accounts**, and the workspace's own APIs. Workspace storage, essential system tables, and sample data are implicit. Up to **2,500 destinations**, with **100 storage accounts and 100 FQDNs** per policy. | Violations are **logged but not blocked**. Scoped to Databricks SQL, model serving, or all products. The safe rollout path. Switching modes needs a **restart** and can take up to 24 hours. |
+
+> **Evidence in system tables.** Denials land in **`system.access.outbound_network`** with `access_type` of **`DROP`** (enforced) or **`DRY_RUN_DENIAL`** (dry run). The loop: **dry-run → read the table → extend the allow-list → enforce.** Ingress denials from context-based ingress policies land in `system.access.inbound_network`.
+
+More details (expandable in the lesson):
+
+- **Where:** account console → Security → Context-based ingress and egress control. Assign per workspace under Network Policy. API `/api/2.0/accounts/{account-id}/network-policies`, CLI `databricks account network-policies`, Terraform `databricks_account_network_policy`.
+- **Products:** notebooks, workflows, SQL warehouses, Lakeflow pipelines, model serving, data quality monitoring, and Databricks Apps (limited support). Private endpoint traffic is also subject to the policy.
+- **FQDN nuance:** the filter allows every domain that **shares the destination's IP address**. Provisioned-throughput model serving endpoints don't support granular FQDN filtering.
+- **Block lists** (explicitly blocked internet destinations) are **Public Preview and API-only**. The policy feature itself is GA, requires **Premium**, and in Azure China works only in **China North 3**.
+- **Restricted mode side effects:**
+  - The bundles UI in the workspace needs `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `checkpoint-api.hashicorp.com`, `releases.hashicorp.com`, and `registry.terraform.io` on the allow-list.
+  - A model serving container build fails when PyPI or conda-forge is blocked. Look for `network_source_type = ML Build` in the denial log.
+
+**Classic vs serverless at a glance** (ties 3.1–3.4 together):
+
+| Control | Classic compute (your VNet) | Serverless compute (Databricks subscription) |
+|---|---|---|
+| Restrict egress | UDR `0.0.0.0/0` → **hub firewall** with FQDN app rules (3.2) | **Network policy**: Restricted, with an allow-list |
+| Private path to your resources | Private endpoints in **your VNet** | **NCC private endpoint rules** |
+| Reach a firewalled storage account | Access connector as trusted service / resource instance rule, or service endpoint / private endpoint | **NSP + `AzureDatabricksServerless` tag**, or an NCC private endpoint |
+| Private path to the control plane | **Back-end Private Link** (3.3) | Not needed: serverless already runs next to the control plane |
+| Evidence | Firewall logs, NSG flow logs | `system.access.outbound_network` |
+
+### Key takeaways
+
+- NCCs are account-level regional objects: 20 per region, 100 private endpoints per region, 50 workspaces each.
+- Private endpoint rules need a resource ID and group ID, plus portal approval. They cover about 20 Azure resource types plus Private Link services.
+- Storage firewalls: subnet-ID allow-lists no longer work. A Network Security Perimeter plus the `AzureDatabricksServerless` service tag is the supported path.
+- Non-storage firewalls use the published `ip-ranges.json`. The legacy stable IP list is gone.
+- Network policies: Full vs Restricted, rolled out through dry-run with `system.access.outbound_network` as evidence.
+
+### Course vs docs
+
+- **Matches the docs** (serverless pages updated Oct to Nov 2026):
+  - NCC scope and the 20 / 100 / 50 limits, attach then wait 10 minutes and restart, Premium plus account admin
+  - Default connectivity (service endpoints and NAT IPs), the 30-day refresh and 60-day activation of `ip-ranges.json`, and the decommissioned stable IP list
+  - The private endpoint rule lifecycle (PENDING → ESTABLISHED, 14 days → EXPIRED, billed per hour), the target list (the docs also list Fabric workspaces), and blob for model serving, both for SecureConnect
+  - The charges table, the 403 on subnet allow-lists, NSP + `AzureDatabricksServerless`, April 7, 2026, Transition mode, and the *Secured by perimeter* symptoms
+  - Everything about network policies: default policy, limits, dry-run scopes, `DROP` / `DRY_RUN_DENIAL`, API/CLI/Terraform, FQDN shared-IP behavior, block lists Public Preview, China North 3, and the bundles and ML Build side effects
+- **Not found on the cited pages:**
+  - "Swapped but not removed" for an attached NCC
+  - The `ip-ranges.json` Public Preview label
+  - "Workspace root storage needs blob and dfs"
+  - 100 domain names per Private Link service rule (the 100 limit the docs show is for policy FQDNs)
+  - Databricks onboarding workspace storage to its own NSP by end of 2026
+  - An explicit GA label for the policy feature (the index says features are GA unless marked otherwise)
+- **The 24-hour figure for switching policy modes** applies to notebooks using Spark, per the docs. The lesson applies it generally.
+- **My earlier gap from 3.2 is now answered:** the hub firewall doesn't touch serverless. Its egress is controlled by network policies, and its private access by NCCs.
+
+### Official references (from the lesson, checked 2026-10-27)
+
+- [Serverless network security](https://learn.microsoft.com/en-us/azure/databricks/security/network/serverless-network-security/)
+- [Serverless private connectivity](https://learn.microsoft.com/en-us/azure/databricks/security/network/serverless-network-security/serverless-private-link)
+- [Manage private endpoint rules](https://learn.microsoft.com/en-us/azure/databricks/security/network/serverless-network-security/manage-private-endpoint-rules)
+- [Configure a firewall for serverless compute access](https://learn.microsoft.com/en-us/azure/databricks/security/network/serverless-network-security/serverless-firewall-config)
+- [Network policies](https://learn.microsoft.com/en-us/azure/databricks/security/network/serverless-network-security/network-policies)
+- [Manage network policies](https://learn.microsoft.com/en-us/azure/databricks/security/network/serverless-network-security/manage-network-policies)
+- [Serverless networking cost management](https://learn.microsoft.com/en-us/azure/databricks/security/network/serverless-network-security/cost-management)
+- [Resource limits](https://learn.microsoft.com/en-us/azure/databricks/resources/limits)
+- [Azure subscription service limits](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/azure-subscription-service-limits)
+- [Resources without a resource group limit](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/resources-without-resource-group-limit)
+- [Create a workspace](https://learn.microsoft.com/en-us/azure/databricks/admin/workspace/create-workspace)
+
+### ⚡ Quick review
+
+- [ ] Why don't UDRs, NSGs, and the hub firewall apply to serverless? What replaces each?
+- [ ] NCC scope and the three limits (per region, private endpoints, workspaces)
+- [ ] How do you attach an NCC, and what must you do afterwards?
+- [ ] Default serverless connectivity with no private endpoint: storage vs everything else
+- [ ] `ip-ranges.json`: refresh cadence and activation delay. What happened to the stable IP list?
+- [ ] The 3 steps of a private endpoint rule. Who approves it? When does a rule expire, and when is it billed?
+- [ ] Which group IDs does workspace root storage need? Model serving?
+- [ ] Which serverless networking charge is waived?
+- [ ] A storage account allow-lists serverless subnet IDs and now returns 403: two fixes
+- [ ] NSP mode and account setting for the target state. What do you see if the account is *Secured by perimeter*?
+- [ ] Full vs Restricted: what does Restricted allow implicitly? Limits per policy?
+- [ ] How do you roll out a Restricted policy safely, and where do you read the evidence?
+- [ ] Why might a model serving build fail under Restricted mode?
+
+---
+
+<!-- Next: 3.5 Customer-Managed Keys -->
+
 
